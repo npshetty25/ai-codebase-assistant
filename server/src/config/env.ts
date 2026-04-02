@@ -1,0 +1,32 @@
+import dotenv from "dotenv";
+import path from "path";
+
+dotenv.config({ path: path.resolve(__dirname, "../../.env") });
+
+interface EnvConfig {
+  PORT: number;
+  NODE_ENV: string;
+  MONGO_URI: string;
+  JWT_SECRET: string;
+  JWT_EXPIRES_IN: string;
+  AI_SERVICE_URL: string;
+  CLIENT_URL: string;
+}
+
+const getEnv = (key: string, fallback?: string): string => {
+  const value = process.env[key] ?? fallback;
+  if (value === undefined) {
+    throw new Error(`❌ Missing required environment variable: ${key}`);
+  }
+  return value;
+};
+
+export const env: EnvConfig = {
+  PORT: parseInt(getEnv("PORT", "5000"), 10),
+  NODE_ENV: getEnv("NODE_ENV", "development"),
+  MONGO_URI: getEnv("MONGO_URI"),
+  JWT_SECRET: getEnv("JWT_SECRET"),
+  JWT_EXPIRES_IN: getEnv("JWT_EXPIRES_IN", "7d"),
+  AI_SERVICE_URL: getEnv("AI_SERVICE_URL", "http://localhost:8000"),
+  CLIENT_URL: getEnv("CLIENT_URL", "http://localhost:5173"),
+};

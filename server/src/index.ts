@@ -1,0 +1,78 @@
+import express from "express";
+import cors from "cors";
+import http from "http";
+import { Server as SocketIOServer } from "socket.io";
+import { env, connectDB } from "./config";
+import routes from "./routes";
+import { errorHandler } from "./middlewares";
+import { initializeSockets } from "./sockets";
+
+// ─── Express App ─────────────────────────────────────────────
+const app = express();
+const server = http.createServer(app);
+
+// ─── Socket.io Setup ─────────────────────────────────────────
+const io = new SocketIOServer(server, {
+  cors: {
+    origin: env.CLIENT_URL,
+    methods: ["GET", "POST"],
+  },
+  maxHttpBufferSize: 1e7, // 10MB max payload for socket messages
+});
+
+// ─── Global Middlewares ──────────────────────────────────────
+app.use(cors({ origin: env.CLIENT_URL, credentials: true }));
+app.use(express.json({ limit: "10mb" }));
+app.use(express.urlencoded({ extended: true }));
+
+// ─── Health Check ────────────────────────────────────────────
+app.get("/api/health", (_req, res) => {
+  res.status(200).json({
+    success: true,
+    message: "AI Codebase Assistant API is running.",
+    environment: env.NODE_ENV,
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// ─── API Routes ──────────────────────────────────────────────
+app.use("/api", routes);
+
+// ─── 404 Handler ─────────────────────────────────────────────
+app.use((_req, res) => {
+  res.status(404).json({
+    success: false,
+    message: "Route not found.",
+  });
+});
+
+// ─── Global Error Handler (must be last middleware) ──────────
+app.use(errorHandler);
+
+// ─── Initialize Socket.io Handlers ──────────────────────────
+initializeSockets(io);
+
+// ─── Start Server ────────────────────────────────────────────
+const start = async () => {
+  await connectDB();
+
+  server.listen(env.PORT, () => {
+    console.log(`
+╔══════════════════════════════════════════════════╗
+║   🚀 AI Codebase Assistant API                  ║
+║   📡 Port:        ${String(env.PORT).padEnd(30)}║
+║   🌍 Environment: ${env.NODE_ENV.padEnd(30)}║
+║   📂 API Base:    /api                           ║
+║   🔌 WebSocket:   Ready                          ║
+║   🤖 AI Service:  ${env.AI_SERVICE_URL.padEnd(30)}║
+╚══════════════════════════════════════════════════╝
+    `);
+  });
+};
+
+start().catch((err) => {
+  console.error("❌ Failed to start server:", err);
+  process.exit(1);
+});
+
+export { app, server, io };

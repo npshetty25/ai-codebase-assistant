@@ -1,0 +1,236 @@
+import { useState, useEffect, useRef } from 'react';
+import { Link } from 'react-router-dom';
+import { projectsAPI, uploadAPI } from '../services/api';
+
+interface Project {
+  _id: string;
+  name: string;
+  description: string;
+  language: string;
+  status: string;
+  metadata: {
+    totalFiles: number;
+    totalLines: number;
+    lastAnalyzed?: string;
+  };
+  createdAt: string;
+}
+
+export default function DashboardPage() {
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [uploading, setUploading] = useState(false);
+  const [showUpload, setShowUpload] = useState(false);
+  const [uploadName, setUploadName] = useState('');
+  const [uploadDesc, setUploadDesc] = useState('');
+  const [uploadError, setUploadError] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    fetchProjects();
+  }, []);
+
+  const fetchProjects = async () => {
+    try {
+      const res = await projectsAPI.list();
+      setProjects(res.data.data.projects);
+    } catch (err) {
+      console.error('Failed to fetch projects:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleUpload = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUploadError('');
+
+    const file = fileRef.current?.files?.[0];
+    if (!file) {
+      setUploadError('Please select a .zip file.');
+      return;
+    }
+    if (!uploadName.trim()) {
+      setUploadError('Project name is required.');
+      return;
+    }
+
+    setUploading(true);
+
+    try {
+      const formData = new FormData();
+      formData.append('codebase', file);
+      formData.append('name', uploadName.trim());
+      formData.append('description', uploadDesc.trim());
+
+      await uploadAPI.codebase(formData);
+      setShowUpload(false);
+      setUploadName('');
+      setUploadDesc('');
+      if (fileRef.current) fileRef.current.value = '';
+      fetchProjects();
+    } catch (err: any) {
+      setUploadError(err.response?.data?.message || 'Upload failed.');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    if (!confirm('Are you sure you want to delete this project?')) return;
+    try {
+      await projectsAPI.delete(id);
+      setProjects(projects.filter((p) => p._id !== id));
+    } catch (err) {
+      console.error('Delete failed:', err);
+    }
+  };
+
+  const langColors: Record<string, string> = {
+    javascript: 'bg-yellow-500/20 text-yellow-400',
+    typescript: 'bg-blue-500/20 text-blue-400',
+    python: 'bg-green-500/20 text-green-400',
+    java: 'bg-orange-500/20 text-orange-400',
+    go: 'bg-cyan-500/20 text-cyan-400',
+    rust: 'bg-red-500/20 text-red-400',
+    ruby: 'bg-rose-500/20 text-rose-400',
+    default: 'bg-gray-500/20 text-gray-400',
+  };
+
+  return (
+    <div className="pt-24 pb-12 px-6 max-w-7xl mx-auto">
+      {/* Header */}
+      <div className="flex items-center justify-between mb-8">
+        <div>
+          <h1 className="text-3xl font-bold text-white">Projects</h1>
+          <p className="text-gray-400 mt-1">Manage and analyze your codebases</p>
+        </div>
+        <button onClick={() => setShowUpload(!showUpload)} className="btn-primary">
+          + Upload Codebase
+        </button>
+      </div>
+
+      {/* Upload Form */}
+      {showUpload && (
+        <div className="card mb-8 border-brand-500/30">
+          <h2 className="text-lg font-semibold text-white mb-4">Upload New Codebase</h2>
+          <form onSubmit={handleUpload} className="space-y-4">
+            {uploadError && (
+              <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-sm rounded-lg px-4 py-3">
+                {uploadError}
+              </div>
+            )}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="label">Project Name *</label>
+                <input
+                  type="text"
+                  value={uploadName}
+                  onChange={(e) => setUploadName(e.target.value)}
+                  className="input-field"
+                  placeholder="My Awesome Project"
+                  required
+                />
+              </div>
+              <div>
+                <label className="label">Description</label>
+                <input
+                  type="text"
+                  value={uploadDesc}
+                  onChange={(e) => setUploadDesc(e.target.value)}
+                  className="input-field"
+                  placeholder="Brief description..."
+                />
+              </div>
+            </div>
+            <div>
+              <label className="label">Zip File * (max 50MB)</label>
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".zip"
+                className="block w-full text-sm text-gray-400 file:mr-4 file:py-2.5 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-medium file:bg-brand-600 file:text-white hover:file:bg-brand-500 file:cursor-pointer file:transition-colors"
+              />
+            </div>
+            <div className="flex gap-3">
+              <button type="submit" disabled={uploading} className="btn-primary flex items-center gap-2">
+                {uploading ? (
+                  <>
+                    <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    Uploading...
+                  </>
+                ) : (
+                  'Upload & Extract'
+                )}
+              </button>
+              <button type="button" onClick={() => setShowUpload(false)} className="btn-secondary">
+                Cancel
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Project Grid */}
+      {loading ? (
+        <div className="flex items-center justify-center py-20">
+          <div className="w-8 h-8 border-2 border-brand-500 border-t-transparent rounded-full animate-spin" />
+        </div>
+      ) : projects.length === 0 ? (
+        <div className="text-center py-20">
+          <div className="text-6xl mb-4 opacity-40">📂</div>
+          <h2 className="text-xl font-semibold text-gray-300 mb-2">No projects yet</h2>
+          <p className="text-gray-500 mb-6">Upload a codebase to get started with AI analysis</p>
+          <button onClick={() => setShowUpload(true)} className="btn-primary">
+            + Upload Your First Codebase
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {projects.map((project) => (
+            <Link
+              key={project._id}
+              to={`/project/${project._id}`}
+              className="card group hover:border-brand-500/30 transition-all duration-300 hover:shadow-lg hover:shadow-brand-500/5"
+            >
+              <div className="flex items-start justify-between mb-3">
+                <h3 className="text-lg font-semibold text-white group-hover:text-brand-400 transition-colors truncate">
+                  {project.name}
+                </h3>
+                <span className={`text-xs font-medium px-2.5 py-1 rounded-full ${
+                  langColors[project.language] || langColors.default
+                }`}>
+                  {project.language}
+                </span>
+              </div>
+
+              {project.description && (
+                <p className="text-sm text-gray-400 mb-4 line-clamp-2">{project.description}</p>
+              )}
+
+              <div className="flex items-center gap-4 text-xs text-gray-500 mt-auto pt-3 border-t border-gray-800">
+                <span>📄 {project.metadata.totalFiles} files</span>
+                <span>📝 {project.metadata.totalLines.toLocaleString()} lines</span>
+                <span className={`ml-auto px-2 py-0.5 rounded-full ${
+                  project.status === 'active' ? 'bg-green-500/20 text-green-400' :
+                  project.status === 'processing' ? 'bg-yellow-500/20 text-yellow-400' :
+                  'bg-gray-500/20 text-gray-400'
+                }`}>
+                  {project.status}
+                </span>
+              </div>
+
+              {/* Delete button (stop propagation) */}
+              <button
+                onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleDelete(project._id); }}
+                className="mt-3 text-xs text-gray-600 hover:text-red-400 transition-colors"
+              >
+                Delete project
+              </button>
+            </Link>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
