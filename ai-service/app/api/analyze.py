@@ -13,7 +13,7 @@ router = APIRouter()
 
 
 @router.post("/analyze", response_model=AnalyzeResponse)
-async def analyze(request: AnalyzeRequest):
+def analyze(request: AnalyzeRequest):
     """
     Analyze a codebase and return a structured summary.
 
