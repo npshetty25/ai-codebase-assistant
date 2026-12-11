@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: server } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: server/package-lock.json }
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+        env: { MONGO_URI: "mongodb://unused", JWT_SECRET: "test" }
+
+  client:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: client } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: client/package-lock.json }
+      - run: npm ci
+      - run: npm run build
+
+  ai-service:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: ai-service } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      # The tests mock the embedding model and Claude, so torch and
+      # sentence-transformers aren't needed here.
+      - run: pip install fastapi pydantic python-dotenv numpy httpx anthropic pytest
+      - run: pytest -q
+
+  cpp-analyzer:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: cpp-analyzer } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
+      - name: Smoke test
+        run: |
+          mkdir -p /tmp/sample && printf 'let unused = 1;\nconst msg = "say \\"hi\\"";\nconsole.log(msg);\n' > /tmp/sample/a.js
+          ./build/cpp-analyzer /tmp/sample | python3 -m json.tool
