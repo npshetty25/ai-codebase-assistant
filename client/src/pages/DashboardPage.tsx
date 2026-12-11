@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { projectsAPI, uploadAPI } from '../services/api';
+import { errorMessage } from '../types';
 
 interface Project {
   _id: string;
@@ -69,8 +70,8 @@ export default function DashboardPage() {
       setUploadDesc('');
       if (fileRef.current) fileRef.current.value = '';
       fetchProjects();
-    } catch (err: any) {
-      setUploadError(err.response?.data?.message || 'Upload failed.');
+    } catch (err) {
+      setUploadError(errorMessage(err, 'Upload failed.'));
     } finally {
       setUploading(false);
     }
