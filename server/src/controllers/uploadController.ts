@@ -1,10 +1,15 @@
 import { Request, Response } from "express";
 import path from "path";
 import fs from "fs";
-import { Project } from "../models";
+import crypto from "crypto";
+import { Project, ProjectFile } from "../models";
 import { ApiError, asyncHandler } from "../utils";
 import { extractZip, cleanupExtraction } from "../services";
 import { UPLOAD_DIR } from "../middlewares/upload";
+
+const removeFile = (p: string) => {
+  if (fs.existsSync(p)) fs.unlinkSync(p);
+};
 
 // ─── Upload Codebase (Zip) ───────────────────────────────────
 export const uploadCodebase = asyncHandler(
@@ -12,67 +17,62 @@ export const uploadCodebase = asyncHandler(
     if (!req.file) {
       throw ApiError.badRequest("Please upload a .zip file.");
     }
+    const zipPath = req.file.path;
 
     const { name, description, language } = req.body;
-
-    if (!name) {
-      // Clean up uploaded file if validation fails
-      fs.unlinkSync(req.file.path);
+    if (!name || !String(name).trim()) {
+      removeFile(zipPath);
       throw ApiError.badRequest("Project name is required.");
     }
 
-    // Create a project-specific extraction directory
-    const projectDir = path.join(
-      UPLOAD_DIR,
-      `project-${Date.now()}-${Math.round(Math.random() * 1e6)}`
-    );
+    const projectDir = path.join(UPLOAD_DIR, `project-${Date.now()}-${crypto.randomUUID()}`);
+    let projectId: unknown = null;
 
     try {
-      // Extract zip and get file metadata
-      const extractedFiles = extractZip(req.file.path, projectDir);
-
-      if (extractedFiles.length === 0) {
-        cleanupExtraction(projectDir);
-        fs.unlinkSync(req.file.path);
-        throw ApiError.badRequest(
-          "No source code files found in the uploaded archive."
-        );
+      let extractedFiles;
+      try {
+        extractedFiles = extractZip(zipPath, projectDir);
+      } catch (err: any) {
+        throw ApiError.badRequest(err.message || "Could not read the zip file.");
       }
 
-      // Calculate metadata
-      const totalLines = extractedFiles.reduce(
-        (sum, f) => sum + f.content.split("\n").length,
-        0
-      );
+      if (extractedFiles.length === 0) {
+        throw ApiError.badRequest("No source code files found in the uploaded archive.");
+      }
 
-      // Detect primary language from file distribution
+      const totalLines = extractedFiles.reduce((sum, f) => sum + f.content.split("\n").length, 0);
+
+      // Primary language = most common one, ignoring docs/config files
+      const ignore = new Set(["plaintext", "markdown", "json", "yaml"]);
       const langCounts: Record<string, number> = {};
       for (const f of extractedFiles) {
-        langCounts[f.language] = (langCounts[f.language] || 0) + 1;
+        if (!ignore.has(f.language)) {
+          langCounts[f.language] = (langCounts[f.language] || 0) + 1;
+        }
       }
       const primaryLang =
         language ||
         Object.entries(langCounts).sort((a, b) => b[1] - a[1])[0]?.[0] ||
-        "javascript";
+        "plaintext";
 
-      // Create project in MongoDB
       const project = await Project.create({
-        name,
+        name: String(name).trim(),
         description: description || "",
         language: primaryLang,
         owner: req.user!._id,
-        files: extractedFiles,
         storagePath: projectDir,
         uploadedZip: req.file.filename,
         status: "active",
-        metadata: {
-          totalFiles: extractedFiles.length,
-          totalLines,
-        },
-      } as any);
+        metadata: { totalFiles: extractedFiles.length, totalLines },
+      });
+      projectId = project._id;
 
-      // Clean up the zip file (extracted content is kept)
-      fs.unlinkSync(req.file.path);
+      await ProjectFile.insertMany(
+        extractedFiles.map((f) => ({ ...f, project: project._id })),
+        { ordered: false }
+      );
+
+      removeFile(zipPath); // extracted content is kept for the C++ analyzer
 
       res.status(201).json({
         success: true,
@@ -90,10 +90,14 @@ export const uploadCodebase = asyncHandler(
         },
       });
     } catch (error) {
-      // Clean up on failure
+      // Roll back everything this request created
       cleanupExtraction(projectDir);
-      if (req.file && fs.existsSync(req.file.path)) {
-        fs.unlinkSync(req.file.path);
+      removeFile(zipPath);
+      if (projectId) {
+        await Promise.all([
+          ProjectFile.deleteMany({ project: projectId }),
+          Project.deleteOne({ _id: projectId }),
+        ]);
       }
       throw error;
     }
