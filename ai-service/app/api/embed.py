@@ -5,7 +5,12 @@ Breaks code into chunks, generates embeddings, and stores them in FAISS.
 import logging
 from fastapi import APIRouter, HTTPException
 from app.models import EmbedRequest, EmbedResponse
-from app.services import chunk_code, generate_embeddings, store_embeddings
+from app.services import (
+    chunk_code,
+    generate_embeddings,
+    store_embeddings,
+    delete_embeddings,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -13,7 +18,7 @@ router = APIRouter()
 
 
 @router.post("/embed", response_model=EmbedResponse)
-async def embed(request: EmbedRequest):
+def embed(request: EmbedRequest):
     """
     Chunk code files, generate embeddings, and store in FAISS index.
 
@@ -72,3 +77,13 @@ async def embed(request: EmbedRequest):
             status_code=500,
             detail=f"Embedding failed: {str(e)}",
         )
+
+
+@router.delete("/embed/{project_id}")
+async def delete_embed(project_id: str):
+    """Delete a project's vector index. Deleting a missing index is not an error."""
+    try:
+        removed = delete_embeddings(project_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"projectId": project_id, "deleted": removed}
