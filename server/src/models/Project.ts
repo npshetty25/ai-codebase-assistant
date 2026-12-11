@@ -1,6 +1,7 @@
 import mongoose, { Document, Schema, Types } from "mongoose";
 
 // ─── Interface ───────────────────────────────────────────────
+// File contents are stored in the ProjectFile collection, not here.
 export interface IProject extends Document {
   name: string;
   description: string;
@@ -9,36 +10,18 @@ export interface IProject extends Document {
   repoUrl?: string;
   storagePath?: string;
   uploadedZip?: string;
-  files: IProjectFile[];
   status: "active" | "archived" | "processing";
   metadata: {
     totalFiles: number;
     totalLines: number;
     lastAnalyzed?: Date;
+    embeddedAt?: Date;
+    embeddedChunks?: number;
   };
+  analysis?: Record<string, unknown>;
   createdAt: Date;
   updatedAt: Date;
 }
-
-export interface IProjectFile {
-  filename: string;
-  path: string;
-  content: string;
-  language: string;
-  sizeBytes: number;
-}
-
-// ─── Sub-Schema ──────────────────────────────────────────────
-const projectFileSchema = new Schema<IProjectFile>(
-  {
-    filename: { type: String, required: true },
-    path: { type: String, required: true },
-    content: { type: String, required: true },
-    language: { type: String, default: "plaintext" },
-    sizeBytes: { type: Number, default: 0 },
-  },
-  { _id: false }
-);
 
 // ─── Schema ──────────────────────────────────────────────────
 const projectSchema = new Schema<IProject>(
@@ -72,12 +55,12 @@ const projectSchema = new Schema<IProject>(
     storagePath: {
       type: String,
       trim: true,
+      select: false, // server-internal disk path, never sent to clients
     },
     uploadedZip: {
       type: String,
       trim: true,
     },
-    files: [projectFileSchema],
     status: {
       type: String,
       enum: ["active", "archived", "processing"],
@@ -87,7 +70,11 @@ const projectSchema = new Schema<IProject>(
       totalFiles: { type: Number, default: 0 },
       totalLines: { type: Number, default: 0 },
       lastAnalyzed: { type: Date },
+      embeddedAt: { type: Date },
+      embeddedChunks: { type: Number },
     },
+    // Last result of the /analyze call, so the UI can show it after a reload
+    analysis: { type: Schema.Types.Mixed },
   },
   {
     timestamps: true,
@@ -95,6 +82,7 @@ const projectSchema = new Schema<IProject>(
       transform(_doc, ret) {
         const obj = ret as Record<string, unknown>;
         delete obj.__v;
+        delete obj.storagePath;
         return obj;
       },
     },
@@ -103,7 +91,13 @@ const projectSchema = new Schema<IProject>(
 
 // ─── Indexes ─────────────────────────────────────────────────
 projectSchema.index({ owner: 1, status: 1 });
-projectSchema.index({ name: "text", description: "text" });
+// MongoDB text indexes treat a field called "language" as the text-search
+// language, and reject values like "javascript". Point the override at a
+// field we never set so the project's programming language is ignored.
+projectSchema.index(
+  { name: "text", description: "text" },
+  { name: "project_text_search", language_override: "textSearchLanguage" }
+);
 
 // ─── Export ──────────────────────────────────────────────────
 export const Project = mongoose.model<IProject>("Project", projectSchema);
