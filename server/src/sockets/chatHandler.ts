@@ -63,10 +63,38 @@ async function loadHistory(projectId: Types.ObjectId, excludeId: Types.ObjectId)
   }));
 }
 
+const NO_ACCESS = "You don't have access to this project.";
+
+let ioRef: SocketIOServer | null = null;
+
+/**
+ * Take users out of a project's chat room right away, e.g. when they are
+ * removed from the project or it is deleted. Their sockets get
+ * `chat:removed { projectId, message }`. With no userId, everyone is removed.
+ * (Single process: only sockets connected to this server are affected.)
+ */
+export async function evictFromProject(
+  projectId: string,
+  message: string,
+  userId?: string
+): Promise<void> {
+  if (!ioRef) return;
+  const sockets = await ioRef.in(roomName(projectId)).fetchSockets();
+  for (const remote of sockets) {
+    if (userId && remote.data.user?.id !== userId) continue;
+    remote.emit("chat:removed", { projectId, message });
+    const local = ioRef.sockets.sockets.get(remote.id);
+    if (local?.data.leaveProject) local.data.leaveProject(projectId);
+    else remote.leave(roomName(projectId));
+  }
+}
+
 /**
  * Register all chat-related Socket.io events.
  */
 export function registerChatHandlers(io: SocketIOServer): void {
+  ioRef = io;
+
   // ─── Authentication Middleware ───────────────────────────
   io.use(async (socket, next) => {
     try {
@@ -120,7 +148,7 @@ export function registerChatHandlers(io: SocketIOServer): void {
         });
         socket.emit("chat:room-info", { projectId: id, activeUsers: activeUsers(room) });
       } catch {
-        fail("You don't have access to this project.");
+        fail(NO_ACCESS);
       }
     });
 
@@ -143,6 +171,9 @@ export function registerChatHandlers(io: SocketIOServer): void {
       if (typeof projectId === "string") leave(projectId);
     });
 
+    // Lets evictFromProject() remove this socket from a room
+    socket.data.leaveProject = leave;
+
     // ── Send a message ────────────────────────────────────
     socket.on(
       "chat:message",
@@ -155,6 +186,17 @@ export function registerChatHandlers(io: SocketIOServer): void {
 
         const room = roomName(projectId);
         const content = data.content.trim();
+
+        // Access can change while the socket is in the room (member removed,
+        // project deleted), so check it again for every message.
+        let project;
+        try {
+          project = await getAccessibleProject(projectId, user.id);
+        } catch {
+          leave(projectId);
+          socket.emit("chat:removed", { projectId, message: NO_ACCESS });
+          return;
+        }
 
         let userMessage;
         try {
@@ -186,7 +228,6 @@ export function registerChatHandlers(io: SocketIOServer): void {
 
         io.to(room).emit("chat:ai-thinking", { projectId, thinking: true });
         try {
-          const project = await getAccessibleProject(projectId, user.id);
           const history = await loadHistory(project._id, userMessage._id);
           const events = await streamProjectQuestion(
             project,

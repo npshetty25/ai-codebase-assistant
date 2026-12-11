@@ -10,3 +10,13 @@ export {
 } from "./projectController";
 export { uploadCodebase } from "./uploadController";
 export { getChatHistory, postMessage } from "./chatController";
+export {
+  listMembers,
+  createInvite,
+  revokeInvite,
+  updateMember,
+  removeMember,
+  listMyInvites,
+  acceptInvite,
+  declineInvite,
+} from "./memberController";

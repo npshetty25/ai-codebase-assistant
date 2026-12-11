@@ -37,7 +37,9 @@ function toApiError(error: unknown): never {
 // ─── Analyze ─────────────────────────────────────────────────
 export const askAnalyze = asyncHandler(
   async (req: Request, res: Response): Promise<void> => {
-    const project = await getAccessibleProject(req.params.projectId, req.user!._id);
+    const project = await getAccessibleProject(req.params.projectId, req.user!._id, {
+      minRole: "editor",
+    });
     const files = await loadFiles(project._id);
 
     try {
@@ -62,7 +64,9 @@ export const askAnalyze = asyncHandler(
 // ─── Embed ───────────────────────────────────────────────────
 export const askEmbed = asyncHandler(
   async (req: Request, res: Response): Promise<void> => {
-    const project = await getAccessibleProject(req.params.projectId, req.user!._id);
+    const project = await getAccessibleProject(req.params.projectId, req.user!._id, {
+      minRole: "editor",
+    });
     const files = await loadFiles(project._id);
 
     try {

@@ -1,13 +1,17 @@
 import { Request, Response } from "express";
 import { Types } from "mongoose";
-import { Project, ProjectFile, ChatMessage, ProjectFileInput } from "../models";
+import { Project, ProjectFile, ProjectInvite, ChatMessage, ProjectFileInput } from "../models";
 import { ApiError, asyncHandler } from "../utils";
 import {
   aiService,
   cleanupExtraction,
   detectLanguage,
   getAccessibleProject,
+  getProjectAccess,
+  accessibleProjectsFilter,
+  roleOf,
 } from "../services";
+import { evictFromProject } from "../sockets/chatHandler";
 
 const countLines = (content: string) => (content ? content.split("\n").length : 0);
 
@@ -75,14 +79,15 @@ export const createProject = asyncHandler(
   }
 );
 
-// ─── Get All Projects (owned by user) ────────────────────────
+// ─── Get All Projects (owned by or shared with the user) ─────
+// Each project carries `role`: the user's role in it.
 export const getProjects = asyncHandler(
   async (req: Request, res: Response): Promise<void> => {
     const page = Math.max(parseInt(req.query.page as string) || 1, 1);
     const limit = Math.min(Math.max(parseInt(req.query.limit as string) || 10, 1), 100);
     const skip = (page - 1) * limit;
 
-    const filter: Record<string, unknown> = { owner: req.user!._id };
+    const filter: Record<string, unknown> = { ...accessibleProjectsFilter(req.user!._id) };
     if (typeof req.query.status === "string") {
       filter.status = req.query.status;
     }
@@ -95,7 +100,7 @@ export const getProjects = asyncHandler(
     res.status(200).json({
       success: true,
       data: {
-        projects,
+        projects: projects.map((p) => ({ ...p.toJSON(), role: roleOf(p, req.user!._id) })),
         pagination: { page, limit, total, pages: Math.ceil(total / limit) },
       },
     });
@@ -105,7 +110,7 @@ export const getProjects = asyncHandler(
 // ─── Get Single Project (with file list, without contents) ───
 export const getProject = asyncHandler(
   async (req: Request, res: Response): Promise<void> => {
-    const project = await getAccessibleProject(req.params.id, req.user!._id);
+    const { project, role } = await getProjectAccess(req.params.id, req.user!._id);
 
     const files = await ProjectFile.find({ project: project._id })
       .select("filename path language sizeBytes -_id")
@@ -114,7 +119,7 @@ export const getProject = asyncHandler(
 
     res.status(200).json({
       success: true,
-      data: { project: { ...project.toJSON(), files } },
+      data: { project: { ...project.toJSON(), role, files } },
     });
   }
 );
@@ -140,48 +145,43 @@ export const getFileContent = asyncHandler(
   }
 );
 
-// ─── Update Project ──────────────────────────────────────────
+// ─── Update Project (editors and owner) ──────────────────────
 export const updateProject = asyncHandler(
   async (req: Request, res: Response): Promise<void> => {
-    const allowedUpdates = ["name", "description", "language", "repoUrl", "status"];
-    const updates: Record<string, unknown> = {};
+    const { project, role } = await getProjectAccess(req.params.id, req.user!._id, {
+      minRole: "editor",
+    });
 
+    const allowedUpdates = ["name", "description", "language", "repoUrl", "status"] as const;
     for (const key of allowedUpdates) {
       if (req.body[key] !== undefined) {
-        updates[key] = req.body[key];
+        project.set(key, req.body[key]);
       }
     }
-
-    const project = await Project.findOneAndUpdate(
-      { _id: req.params.id, owner: req.user!._id },
-      updates,
-      { new: true, runValidators: true }
-    );
-
-    if (!project) {
-      throw ApiError.notFound("Project not found.");
-    }
+    await project.save();
 
     res.status(200).json({
       success: true,
       message: "Project updated successfully.",
-      data: { project },
+      data: { project: { ...project.toJSON(), role } },
     });
   }
 );
 
-// ─── Delete Project ──────────────────────────────────────────
+// ─── Delete Project (owner only) ─────────────────────────────
 // Removes the project and everything that belongs to it: files, chat,
-// extracted files on disk and the vector index in the AI service.
+// invites, extracted files on disk and the vector index in the AI service.
 export const deleteProject = asyncHandler(
   async (req: Request, res: Response): Promise<void> => {
     const project = await getAccessibleProject(req.params.id, req.user!._id, {
       withStoragePath: true,
+      minRole: "owner",
     });
 
     await Promise.all([
       ProjectFile.deleteMany({ project: project._id }),
       ChatMessage.deleteMany({ project: project._id }),
+      ProjectInvite.deleteMany({ project: project._id }),
     ]);
 
     if (project.storagePath) {
@@ -198,6 +198,7 @@ export const deleteProject = asyncHandler(
     });
 
     await project.deleteOne();
+    await evictFromProject(String(project._id), "This project was deleted.");
 
     res.status(200).json({
       success: true,
@@ -215,7 +216,9 @@ export const uploadFiles = asyncHandler(
       throw ApiError.badRequest("Please provide an array of files.");
     }
 
-    const project = await getAccessibleProject(req.params.id, req.user!._id);
+    const project = await getAccessibleProject(req.params.id, req.user!._id, {
+      minRole: "editor",
+    });
 
     await ProjectFile.bulkWrite(
       fileInputs.map((f) => ({
