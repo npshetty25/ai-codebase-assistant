@@ -2,9 +2,12 @@ import multer from "multer";
 import path from "path";
 import fs from "fs";
 import { ApiError } from "../utils";
+import { env } from "../config";
 
 // ─── Upload Directory ────────────────────────────────────────
-const UPLOAD_DIR = path.resolve(__dirname, "../../uploads");
+const UPLOAD_DIR = env.UPLOAD_DIR
+  ? path.resolve(env.UPLOAD_DIR)
+  : path.resolve(__dirname, "../../uploads");
 if (!fs.existsSync(UPLOAD_DIR)) {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 }
@@ -16,8 +19,8 @@ const storage = multer.diskStorage({
   },
   filename: (_req, file, cb) => {
     const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-    const ext = path.extname(file.originalname);
-    cb(null, `${file.fieldname}-${uniqueSuffix}${ext}`);
+    // Never trust the client's file name; always save as .zip
+    cb(null, `${file.fieldname}-${uniqueSuffix}.zip`);
   },
 });
 
@@ -34,7 +37,7 @@ const zipFilter = (
     "multipart/x-zip",
   ];
 
-  if (allowed.includes(file.mimetype) || file.originalname.endsWith(".zip")) {
+  if (allowed.includes(file.mimetype) || file.originalname.toLowerCase().endsWith(".zip")) {
     cb(null, true);
   } else {
     cb(ApiError.badRequest("Only .zip files are allowed."));
