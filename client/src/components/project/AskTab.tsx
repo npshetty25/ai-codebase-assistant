@@ -7,7 +7,13 @@ interface Turn {
   role: 'user' | 'assistant';
   content: string;
   sources?: AskSource[];
+  /** True while Claude is still writing this answer. */
+  streaming?: boolean;
 }
+
+/** Replace the last turn (the answer being streamed). */
+const updateLast = (turns: Turn[], fn: (t: Turn) => Turn) =>
+  turns.length ? [...turns.slice(0, -1), fn(turns[turns.length - 1])] : turns;
 
 interface Props {
   projectId: string;
@@ -29,9 +35,13 @@ export default function AskTab({ projectId, embedded, onEmbedNeeded, onOpen }: P
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  // Stop streaming if the tab is closed mid-answer
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
+    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [turns, asking]);
 
   const ask = async (question: string) => {
@@ -40,20 +50,65 @@ export default function AskTab({ projectId, embedded, onEmbedNeeded, onOpen }: P
     setError('');
     setInput('');
     const history = turns.map(({ role, content }) => ({ role, content }));
-    setTurns((prev) => [...prev, { role: 'user', content: q }]);
+    setTurns((prev) => [
+      ...prev,
+      { role: 'user', content: q },
+      { role: 'assistant', content: '', streaming: true },
+    ]);
     setAsking(true);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    let received = false;
+    let failure = '';
+
     try {
-      const res = await aiAPI.question(projectId, q, history);
-      const { answer, sources } = res.data.data;
-      setTurns((prev) => [...prev, { role: 'assistant', content: answer, sources }]);
+      await aiAPI.questionStream(
+        projectId,
+        q,
+        history,
+        (event) => {
+          if (event.type === 'sources') {
+            setTurns((prev) => updateLast(prev, (t) => ({ ...t, sources: event.sources })));
+          } else if (event.type === 'delta') {
+            received = true;
+            setTurns((prev) => updateLast(prev, (t) => ({ ...t, content: t.content + event.text })));
+          } else if (event.type === 'done') {
+            // The final answer wins (on a refusal it replaces the partial text)
+            setTurns((prev) => updateLast(prev, (t) => ({ ...t, content: event.answer, streaming: false })));
+          } else if (event.type === 'error') {
+            failure = event.message;
+          }
+        },
+        controller.signal
+      );
     } catch (err) {
-      setError(errorMessage(err, 'Could not get an answer.'));
-      setTurns((prev) => prev.slice(0, -1)); // drop the unanswered question
-      setInput(q);
+      if (!controller.signal.aborted) failure = errorMessage(err, 'Could not get an answer.');
     } finally {
+      abortRef.current = null;
       setAsking(false);
     }
+
+    if (failure && !received) {
+      // Nothing useful arrived: drop the question so it can be asked again
+      setError(failure);
+      setTurns((prev) => prev.slice(0, -2));
+      setInput(q);
+    } else if (failure) {
+      setError(failure);
+      setTurns((prev) =>
+        updateLast(prev, (t) => ({ ...t, streaming: false, content: `${t.content}\n\n_(Answer interrupted.)_` }))
+      );
+    } else if (controller.signal.aborted) {
+      setTurns((prev) =>
+        updateLast(prev, (t) => ({ ...t, streaming: false, content: t.content || '_(Stopped before answering.)_' }))
+      );
+    } else {
+      setTurns((prev) => updateLast(prev, (t) => (t.streaming ? { ...t, streaming: false } : t)));
+    }
   };
+
+  const stop = () => abortRef.current?.abort();
 
   if (!embedded) {
     return (
@@ -94,6 +149,16 @@ export default function AskTab({ projectId, embedded, onEmbedNeeded, onOpen }: P
                 {turn.content}
               </div>
             </div>
+          ) : turn.streaming && !turn.content ? (
+            <div key={i} className="flex items-center gap-3 text-sm text-gray-400">
+              <div className="w-7 h-7 rounded-full bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center text-xs">🤖</div>
+              <span className="flex gap-1">
+                <span className="w-1.5 h-1.5 bg-gray-500 rounded-full animate-bounce" />
+                <span className="w-1.5 h-1.5 bg-gray-500 rounded-full animate-bounce [animation-delay:150ms]" />
+                <span className="w-1.5 h-1.5 bg-gray-500 rounded-full animate-bounce [animation-delay:300ms]" />
+              </span>
+              Reading the code…
+            </div>
           ) : (
             <div key={i} className="flex gap-3">
               <div className="w-7 h-7 shrink-0 rounded-full bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center text-xs">🤖</div>
@@ -101,24 +166,13 @@ export default function AskTab({ projectId, embedded, onEmbedNeeded, onOpen }: P
                 <Markdown onCitation={(path, startLine, endLine) => onOpen({ path, startLine, endLine })}>
                   {turn.content}
                 </Markdown>
-                {turn.sources && turn.sources.length > 0 && (
+                {turn.streaming && <StreamingCursor />}
+                {!turn.streaming && turn.sources && turn.sources.length > 0 && (
                   <SourceList sources={turn.sources} onOpen={onOpen} />
                 )}
               </div>
             </div>
           )
-        )}
-
-        {asking && (
-          <div className="flex items-center gap-3 text-sm text-gray-400">
-            <div className="w-7 h-7 rounded-full bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center text-xs">🤖</div>
-            <span className="flex gap-1">
-              <span className="w-1.5 h-1.5 bg-gray-500 rounded-full animate-bounce" />
-              <span className="w-1.5 h-1.5 bg-gray-500 rounded-full animate-bounce [animation-delay:150ms]" />
-              <span className="w-1.5 h-1.5 bg-gray-500 rounded-full animate-bounce [animation-delay:300ms]" />
-            </span>
-            Reading the code…
-          </div>
         )}
         <div ref={endRef} />
       </div>
@@ -150,17 +204,28 @@ export default function AskTab({ projectId, embedded, onEmbedNeeded, onOpen }: P
           className="input-field resize-none flex-1"
           disabled={asking}
         />
-        {turns.length > 0 && (
-          <button type="button" onClick={() => setTurns([])} className="btn-secondary !px-3" disabled={asking}>
+        {turns.length > 0 && !asking && (
+          <button type="button" onClick={() => setTurns([])} className="btn-secondary !px-3">
             Clear
           </button>
         )}
-        <button type="submit" disabled={!input.trim() || asking} className="btn-primary disabled:opacity-40">
-          Ask
-        </button>
+        {asking ? (
+          <button type="button" onClick={stop} className="btn-secondary">
+            Stop
+          </button>
+        ) : (
+          <button type="submit" disabled={!input.trim()} className="btn-primary disabled:opacity-40">
+            Ask
+          </button>
+        )}
       </form>
     </div>
   );
+}
+
+/** Blinking caret shown under an answer that's still being written. */
+export function StreamingCursor() {
+  return <span className="inline-block w-2 h-4 align-middle bg-emerald-400/80 animate-pulse rounded-sm" aria-label="Writing…" />;
 }
 
 export function SourceList({

@@ -5,12 +5,19 @@ import { chatAPI, projectsAPI } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { SERVER_URL } from '../config';
 import Markdown from '../components/Markdown';
-import { SourceList } from '../components/project/AskTab';
-import type { ChatMessage, CodeLocation } from '../types';
+import { SourceList, StreamingCursor } from '../components/project/AskTab';
+import type { ChatMessage, ChatSource, CodeLocation } from '../types';
 
 interface OnlineUser {
   id: string;
   name: string;
+}
+
+/** An AI answer still being written; replaced by the saved message when done. */
+interface AiStream {
+  streamId: string;
+  content: string;
+  sources: ChatSource[];
 }
 
 const AI_PREFIX = /^@ai\b\s*/i;
@@ -28,6 +35,7 @@ export default function ChatPage() {
   const [activeUsers, setActiveUsers] = useState<OnlineUser[]>([]);
   const [connected, setConnected] = useState(false);
   const [aiThinking, setAiThinking] = useState(false);
+  const [streams, setStreams] = useState<AiStream[]>([]);
   const [notice, setNotice] = useState('');
   const socketRef = useRef<Socket | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -39,7 +47,7 @@ export default function ChatPage() {
 
   useEffect(() => {
     scrollToBottom();
-  }, [messages, aiThinking, scrollToBottom]);
+  }, [messages, aiThinking, streams, scrollToBottom]);
 
   // Load project name and chat history
   useEffect(() => {
@@ -69,9 +77,30 @@ export default function ChatPage() {
       setConnected(true);
       socket.emit('chat:join', projectId);
     });
-    socket.on('disconnect', () => setConnected(false));
+    socket.on('disconnect', () => {
+      setConnected(false);
+      setStreams([]); // their deltas won't reach us any more
+    });
 
-    socket.on('chat:message', (msg: ChatMessage) => setMessages((prev) => [...prev, msg]));
+    socket.on('chat:message', (msg: ChatMessage) => {
+      if (msg.streamId) setStreams((prev) => prev.filter((s) => s.streamId !== msg.streamId));
+      setMessages((prev) => [...prev, msg]);
+    });
+
+    // ── Streamed AI answers ──
+    const upsertStream = (streamId: string, fn: (s: AiStream) => AiStream) =>
+      setStreams((prev) => {
+        const existing = prev.find((s) => s.streamId === streamId);
+        if (!existing) return [...prev, fn({ streamId, content: '', sources: [] })];
+        return prev.map((s) => (s.streamId === streamId ? fn(s) : s));
+      });
+
+    socket.on('chat:ai-start', (data: { streamId: string; sources: ChatSource[] }) =>
+      upsertStream(data.streamId, (s) => ({ ...s, sources: data.sources }))
+    );
+    socket.on('chat:ai-delta', (data: { streamId: string; text: string }) =>
+      upsertStream(data.streamId, (s) => ({ ...s, content: s.content + data.text }))
+    );
 
     socket.on('chat:room-info', (data: { activeUsers: OnlineUser[] }) => setActiveUsers(data.activeUsers));
 
@@ -98,7 +127,10 @@ export default function ChatPage() {
 
     socket.on('chat:ai-thinking', (data: { thinking: boolean }) => setAiThinking(data.thinking));
 
-    socket.on('chat:ai-error', (data: { message: string }) => setNotice(data.message));
+    socket.on('chat:ai-error', (data: { message: string; streamId?: string }) => {
+      if (data.streamId) setStreams((prev) => prev.filter((s) => s.streamId !== data.streamId));
+      setNotice(data.message);
+    });
     socket.on('chat:error', (data: { message: string }) => setNotice(data.message));
 
     return () => {
@@ -256,7 +288,26 @@ export default function ChatPage() {
           })
         )}
 
-        {aiThinking && (
+        {streams
+          .filter((s) => s.content)
+          .map((s) => (
+            <div key={s.streamId} className="flex justify-start">
+              <div className="max-w-[85%] w-full">
+                <div className="flex items-center gap-2 mb-1">
+                  <div className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] bg-gradient-to-br from-emerald-400 to-cyan-500">🤖</div>
+                  <span className="text-xs font-medium text-gray-400">AI Assistant</span>
+                </div>
+                <div className="rounded-2xl rounded-bl-md px-4 py-2.5 bg-emerald-500/10 border border-emerald-500/20 text-gray-200">
+                  <Markdown onCitation={(path, startLine, endLine) => openInProject({ path, startLine, endLine })}>
+                    {s.content}
+                  </Markdown>
+                  <StreamingCursor />
+                </div>
+              </div>
+            </div>
+          ))}
+
+        {aiThinking && streams.every((s) => !s.content) && (
           <div className="flex items-center gap-2 text-xs text-emerald-400/80">
             <span className="w-5 h-5 rounded-full bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center text-[10px]">🤖</span>
             AI Assistant is reading the code…

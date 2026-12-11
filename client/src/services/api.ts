@@ -1,5 +1,7 @@
 import axios from 'axios';
 import { API_BASE } from '../config';
+import { readSseJson } from '../lib/sse';
+import type { AskStreamEvent } from '../types';
 
 const api = axios.create({
   baseURL: API_BASE,
@@ -17,18 +19,62 @@ api.interceptors.request.use((config) => {
 });
 
 // ─── Interceptor: Handle 401 ────────────────────────────────
+function signOutToLogin() {
+  localStorage.removeItem('token');
+  localStorage.removeItem('user');
+  window.location.href = '/login';
+}
+
 api.interceptors.response.use(
   (response) => response,
   (error) => {
     const isAuthCall = error.config?.url?.startsWith('/auth/');
     if (error.response?.status === 401 && !isAuthCall) {
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
-      window.location.href = '/login';
+      signOutToLogin();
     }
     return Promise.reject(error);
   }
 );
+
+/**
+ * POST JSON and read the Server-Sent Events reply, calling onEvent for each.
+ * axios can't stream response bodies in the browser, so this uses fetch.
+ * Non-2xx replies throw an error shaped like an axios one, so errorMessage()
+ * shows the server's message.
+ */
+async function postStream<T>(
+  path: string,
+  body: unknown,
+  onEvent: (event: T) => void,
+  signal?: AbortSignal
+): Promise<void> {
+  const token = localStorage.getItem('token');
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(body),
+    signal,
+  });
+
+  if (!res.ok || !res.body) {
+    if (res.status === 401) signOutToLogin();
+    let message: string | undefined;
+    try {
+      message = (await res.json()).message;
+    } catch {
+      // not JSON
+    }
+    throw Object.assign(new Error(message || `Request failed (${res.status})`), {
+      response: { status: res.status, data: { message } },
+    });
+  }
+
+  for await (const event of readSseJson<T>(res.body)) onEvent(event);
+}
 
 // ─── Auth ───────────────────────────────────────────────────
 export const authAPI = {
@@ -73,6 +119,14 @@ export const aiAPI = {
     history: { role: 'user' | 'assistant'; content: string }[] = []
   ) =>
     api.post(`/ask/${projectId}/question`, { question, history }, { timeout: 300000 }),
+  /** Ask Claude and receive the answer as it's written. */
+  questionStream: (
+    projectId: string,
+    question: string,
+    history: { role: 'user' | 'assistant'; content: string }[],
+    onEvent: (event: AskStreamEvent) => void,
+    signal?: AbortSignal
+  ) => postStream<AskStreamEvent>(`/ask/${projectId}/question/stream`, { question, history }, onEvent, signal),
   cppAnalyze: (projectId: string) =>
     api.post(`/ask/${projectId}/cpp-analyze`, {}, { timeout: 180000 }),
 };

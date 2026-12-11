@@ -71,6 +71,16 @@ export interface AskResponse {
   model: string;
 }
 
+/**
+ * Events of POST /api/ask/:id/question/stream (Server-Sent Events).
+ * `done.answer` is final: on a refusal it replaces the streamed text.
+ */
+export type AskStreamEvent =
+  | { type: 'sources'; sources: AskSource[] }
+  | { type: 'delta'; text: string }
+  | { type: 'done'; answer: string; model: string; stop_reason: string | null }
+  | { type: 'error'; status: number; message: string };
+
 export interface CppIssue {
   type: string;
   message: string;
@@ -117,6 +127,8 @@ export interface ChatMessage {
     sources?: ChatSource[];
   };
   createdAt: string;
+  /** Set on a finished AI answer that replaces a streamed one. */
+  streamId?: string;
 }
 
 /** A location in the code to open, e.g. from an AI citation. */
