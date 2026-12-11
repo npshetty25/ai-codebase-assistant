@@ -9,9 +9,11 @@ interface Props {
   embeddedChunks?: number;
   onEmbedded: (embeddedAt: string, chunks: number) => void;
   onOpen: (loc: CodeLocation) => void;
+  /** Viewers can search but not (re)build the index. */
+  canEdit: boolean;
 }
 
-export default function SearchTab({ projectId, embeddedAt, embeddedChunks, onEmbedded, onOpen }: Props) {
+export default function SearchTab({ projectId, embeddedAt, embeddedChunks, onEmbedded, onOpen, canEdit }: Props) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[] | null>(null);
   const [searching, setSearching] = useState(false);
@@ -61,14 +63,18 @@ export default function SearchTab({ projectId, embeddedAt, embeddedChunks, onEmb
                 : 'Generate embeddings to enable semantic search and Ask AI. Large projects can take a few minutes.'}
             </p>
           </div>
-          <button onClick={handleEmbed} disabled={embedding} className={embeddedAt ? 'btn-secondary text-sm' : 'btn-primary text-sm'}>
-            {embedding ? (
-              <span className="flex items-center gap-2">
-                <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                Indexing…
-              </span>
-            ) : embeddedAt ? 'Re-index' : '🧠 Generate Embeddings'}
-          </button>
+          {canEdit ? (
+            <button onClick={handleEmbed} disabled={embedding} className={embeddedAt ? 'btn-secondary text-sm' : 'btn-primary text-sm'}>
+              {embedding ? (
+                <span className="flex items-center gap-2">
+                  <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                  Indexing…
+                </span>
+              ) : embeddedAt ? 'Re-index' : '🧠 Generate Embeddings'}
+            </button>
+          ) : (
+            !embeddedAt && <span className="text-xs text-gray-500 max-w-[14rem]">Ask an editor or the owner to index this project.</span>
+          )}
         </div>
       </div>
 

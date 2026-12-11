@@ -18,7 +18,8 @@ const updateLast = (turns: Turn[], fn: (t: Turn) => Turn) =>
 interface Props {
   projectId: string;
   embedded: boolean;
-  onEmbedNeeded: () => void;
+  /** Opens the Search tab to index. Omitted for viewers, who can't index. */
+  onEmbedNeeded?: () => void;
   onOpen: (loc: CodeLocation) => void;
 }
 
@@ -119,7 +120,11 @@ export default function AskTab({ projectId, embedded, onEmbedNeeded, onOpen }: P
           Claude answers using the most relevant parts of your code. Generate embeddings once so
           it can find them.
         </p>
-        <button onClick={onEmbedNeeded} className="btn-primary">Go to Search to index</button>
+        {onEmbedNeeded ? (
+          <button onClick={onEmbedNeeded} className="btn-primary">Go to Search to index</button>
+        ) : (
+          <p className="text-sm text-gray-400">Ask an editor or the project owner to index it.</p>
+        )}
       </div>
     );
   }

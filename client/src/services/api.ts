@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { API_BASE } from '../config';
 import { readSseJson } from '../lib/sse';
-import type { AskStreamEvent } from '../types';
+import type { AskStreamEvent, MemberRole } from '../types';
 
 const api = axios.create({
   baseURL: API_BASE,
@@ -129,6 +129,26 @@ export const aiAPI = {
   ) => postStream<AskStreamEvent>(`/ask/${projectId}/question/stream`, { question, history }, onEvent, signal),
   cppAnalyze: (projectId: string) =>
     api.post(`/ask/${projectId}/cpp-analyze`, {}, { timeout: 180000 }),
+};
+
+// ─── Sharing ────────────────────────────────────────────────
+export const teamAPI = {
+  members: (projectId: string) => api.get(`/projects/${projectId}/members`),
+  invite: (projectId: string, email: string, role: MemberRole) =>
+    api.post(`/projects/${projectId}/invites`, { email, role }),
+  revokeInvite: (projectId: string, inviteId: string) =>
+    api.delete(`/projects/${projectId}/invites/${inviteId}`),
+  updateMember: (projectId: string, userId: string, role: MemberRole) =>
+    api.patch(`/projects/${projectId}/members/${userId}`, { role }),
+  /** Remove a member (owner), or leave when userId is your own id. */
+  removeMember: (projectId: string, userId: string) =>
+    api.delete(`/projects/${projectId}/members/${userId}`),
+};
+
+export const invitesAPI = {
+  mine: () => api.get('/invites'),
+  accept: (inviteId: string) => api.post(`/invites/${inviteId}/accept`),
+  decline: (inviteId: string) => api.post(`/invites/${inviteId}/decline`),
 };
 
 // ─── Chat ───────────────────────────────────────────────────

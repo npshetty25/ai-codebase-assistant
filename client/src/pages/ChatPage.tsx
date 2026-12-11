@@ -36,6 +36,7 @@ export default function ChatPage() {
   const [connected, setConnected] = useState(false);
   const [aiThinking, setAiThinking] = useState(false);
   const [streams, setStreams] = useState<AiStream[]>([]);
+  const [removed, setRemoved] = useState(false);
   const [notice, setNotice] = useState('');
   const socketRef = useRef<Socket | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -132,6 +133,14 @@ export default function ChatPage() {
       setNotice(data.message);
     });
     socket.on('chat:error', (data: { message: string }) => setNotice(data.message));
+
+    // Removed from the project (or it was deleted) while the chat was open
+    socket.on('chat:removed', (data: { message: string }) => {
+      setRemoved(true);
+      setStreams([]);
+      setNotice(data.message);
+      socket.disconnect();
+    });
 
     return () => {
       socket.emit('chat:leave', projectId);
@@ -333,10 +342,14 @@ export default function ChatPage() {
         {notice && (
           <div className="max-w-4xl mx-auto mb-2 bg-red-500/10 border border-red-500/30 text-red-400 text-sm rounded-lg px-4 py-2 flex justify-between gap-4">
             <span>{notice}</span>
-            <button onClick={() => setNotice('')} className="text-red-300 hover:text-white">✕</button>
+            {removed ? (
+              <Link to="/dashboard" className="text-red-300 hover:text-white shrink-0">Back to projects →</Link>
+            ) : (
+              <button onClick={() => setNotice('')} className="text-red-300 hover:text-white">✕</button>
+            )}
           </div>
         )}
-        <form onSubmit={handleSend} className="flex items-center gap-3 max-w-4xl mx-auto">
+        <form onSubmit={handleSend} className={`flex items-center gap-3 max-w-4xl mx-auto ${removed ? 'hidden' : ''}`}>
           <label className="flex items-center gap-2 text-xs text-gray-400 select-none cursor-pointer shrink-0" title="Send your message to Claude too">
             <input type="checkbox" checked={askAI} onChange={(e) => setAskAI(e.target.checked)} className="accent-emerald-500" />
             Ask AI

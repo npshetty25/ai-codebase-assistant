@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { projectsAPI, uploadAPI } from '../services/api';
-import { errorMessage } from '../types';
+import { invitesAPI, projectsAPI, uploadAPI } from '../services/api';
+import { errorMessage, type MyInvite, type ProjectRole } from '../types';
 
 interface Project {
   _id: string;
@@ -9,6 +9,7 @@ interface Project {
   description: string;
   language: string;
   status: string;
+  role?: ProjectRole;
   metadata: {
     totalFiles: number;
     totalLines: number;
@@ -19,6 +20,9 @@ interface Project {
 
 export default function DashboardPage() {
   const [projects, setProjects] = useState<Project[]>([]);
+  const [invites, setInvites] = useState<MyInvite[]>([]);
+  const [inviteBusy, setInviteBusy] = useState<string | null>(null);
+  const [inviteError, setInviteError] = useState('');
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [showUpload, setShowUpload] = useState(false);
@@ -29,7 +33,29 @@ export default function DashboardPage() {
 
   useEffect(() => {
     fetchProjects();
+    invitesAPI
+      .mine()
+      .then((res) => setInvites(res.data.data.invites))
+      .catch((err) => console.error('Failed to fetch invites:', err));
   }, []);
+
+  const respond = async (invite: MyInvite, accept: boolean) => {
+    setInviteBusy(invite.id);
+    setInviteError('');
+    try {
+      if (accept) {
+        await invitesAPI.accept(invite.id);
+        fetchProjects();
+      } else {
+        await invitesAPI.decline(invite.id);
+      }
+      setInvites((prev) => prev.filter((i) => i.id !== invite.id));
+    } catch (err) {
+      setInviteError(errorMessage(err, 'Could not respond to the invite.'));
+    } finally {
+      setInviteBusy(null);
+    }
+  };
 
   const fetchProjects = async () => {
     try {
@@ -104,12 +130,53 @@ export default function DashboardPage() {
       <div className="flex items-center justify-between mb-8">
         <div>
           <h1 className="text-3xl font-bold text-white">Projects</h1>
-          <p className="text-gray-400 mt-1">Manage and analyze your codebases</p>
+          <p className="text-gray-400 mt-1">Your codebases and the ones shared with you</p>
         </div>
         <button onClick={() => setShowUpload(!showUpload)} className="btn-primary">
           + Upload Codebase
         </button>
       </div>
+
+      {/* Pending invites */}
+      {invites.length > 0 && (
+        <div className="card mb-8 border-emerald-500/30">
+          <h2 className="text-lg font-semibold text-white mb-1">Invitations</h2>
+          <p className="text-sm text-gray-400 mb-4">You've been invited to these projects.</p>
+          {inviteError && (
+            <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-sm rounded-lg px-4 py-2 mb-3">
+              {inviteError}
+            </div>
+          )}
+          <ul className="divide-y divide-gray-800">
+            {invites.map((invite) => (
+              <li key={invite.id} className="flex flex-col sm:flex-row sm:items-center gap-3 py-3">
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium text-gray-200 truncate">{invite.project.name}</div>
+                  <div className="text-xs text-gray-500">
+                    {invite.invitedBy} invited you as <span className="text-gray-300">{invite.role}</span>
+                  </div>
+                </div>
+                <div className="flex gap-2 shrink-0">
+                  <button
+                    onClick={() => respond(invite, true)}
+                    disabled={inviteBusy === invite.id}
+                    className="btn-primary text-sm !py-1.5 disabled:opacity-40"
+                  >
+                    Accept
+                  </button>
+                  <button
+                    onClick={() => respond(invite, false)}
+                    disabled={inviteBusy === invite.id}
+                    className="btn-secondary text-sm !py-1.5 disabled:opacity-40"
+                  >
+                    Decline
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* Upload Form */}
       {showUpload && (
@@ -212,6 +279,11 @@ export default function DashboardPage() {
               <div className="flex items-center gap-4 text-xs text-gray-500 mt-auto pt-3 border-t border-gray-800">
                 <span>📄 {project.metadata.totalFiles} files</span>
                 <span>📝 {project.metadata.totalLines.toLocaleString()} lines</span>
+                {project.role && project.role !== 'owner' && (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400" title="Shared with you">
+                    shared · {project.role}
+                  </span>
+                )}
                 <span className={`ml-auto px-2 py-0.5 rounded-full ${
                   project.status === 'active' ? 'bg-green-500/20 text-green-400' :
                   project.status === 'processing' ? 'bg-yellow-500/20 text-yellow-400' :
@@ -221,13 +293,15 @@ export default function DashboardPage() {
                 </span>
               </div>
 
-              {/* Delete button (stop propagation) */}
-              <button
-                onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleDelete(project._id); }}
-                className="mt-3 text-xs text-gray-600 hover:text-red-400 transition-colors"
-              >
-                Delete project
-              </button>
+              {/* Delete button, owner only (stop propagation) */}
+              {(!project.role || project.role === 'owner') && (
+                <button
+                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleDelete(project._id); }}
+                  className="mt-3 text-xs text-gray-600 hover:text-red-400 transition-colors"
+                >
+                  Delete project
+                </button>
+              )}
             </Link>
           ))}
         </div>

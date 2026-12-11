@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { projectsAPI } from '../services/api';
-import type { Analysis, CodeLocation, Project } from '../types';
+import { canEdit, type Analysis, type CodeLocation, type Project } from '../types';
 import FilesTab from '../components/project/FilesTab';
 import AskTab from '../components/project/AskTab';
 import SearchTab from '../components/project/SearchTab';
 import AnalysisTab from '../components/project/AnalysisTab';
 import QualityTab from '../components/project/QualityTab';
+import TeamTab from '../components/project/TeamTab';
 
 const TABS = [
   { id: 'files', label: '📁 Files' },
@@ -14,6 +15,7 @@ const TABS = [
   { id: 'search', label: '🔍 Search' },
   { id: 'analysis', label: '📊 Analysis' },
   { id: 'quality', label: '🧪 Code Quality' },
+  { id: 'team', label: '👥 Team' },
 ] as const;
 
 type TabId = (typeof TABS)[number]['id'];
@@ -24,6 +26,7 @@ type TabId = (typeof TABS)[number]['id'];
  */
 export default function ProjectViewPage() {
   const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const [project, setProject] = useState<Project | null>(null);
   // Which project id the current `project` state belongs to
@@ -89,6 +92,8 @@ export default function ProjectViewPage() {
   }
 
   const embedded = Boolean(project.metadata.embeddedAt);
+  const role = project.role ?? 'owner';
+  const editor = canEdit(role);
 
   return (
     <div className="pt-20 pb-12 px-6 max-w-7xl mx-auto">
@@ -114,6 +119,11 @@ export default function ProjectViewPage() {
               <span className={embedded ? 'text-emerald-400' : 'text-yellow-500'}>
                 {embedded ? '● Indexed for AI' : '○ Not indexed yet'}
               </span>
+              {role !== 'owner' && (
+                <span className="bg-emerald-500/15 text-emerald-400 px-2.5 py-0.5 rounded-full text-xs" title="Your role in this shared project">
+                  you're a {role}
+                </span>
+              )}
             </div>
           </div>
           <Link to={`/project/${id}/chat`} className="btn-secondary shrink-0 text-center">
@@ -143,7 +153,12 @@ export default function ProjectViewPage() {
         <FilesTab projectId={id} files={project.files} location={location} onOpen={openLocation} />
       )}
       {tab === 'ask' && (
-        <AskTab projectId={id} embedded={embedded} onEmbedNeeded={() => setTab('search')} onOpen={openLocation} />
+        <AskTab
+          projectId={id}
+          embedded={embedded}
+          onEmbedNeeded={editor ? () => setTab('search') : undefined}
+          onOpen={openLocation}
+        />
       )}
       {tab === 'search' && (
         <SearchTab
@@ -157,11 +172,13 @@ export default function ProjectViewPage() {
             }))
           }
           onOpen={openLocation}
+          canEdit={editor}
         />
       )}
       {tab === 'analysis' && (
         <AnalysisTab
           projectId={id}
+          canEdit={editor}
           analysis={project.analysis}
           lastAnalyzed={project.metadata.lastAnalyzed}
           onAnalyzed={(analysis: Analysis) =>
@@ -174,6 +191,7 @@ export default function ProjectViewPage() {
         />
       )}
       {tab === 'quality' && <QualityTab projectId={id} onOpen={openLocation} />}
+      {tab === 'team' && <TeamTab projectId={id} role={role} onLeft={() => navigate('/dashboard')} />}
     </div>
   );
 }

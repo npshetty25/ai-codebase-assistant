@@ -7,9 +7,11 @@ interface Props {
   analysis?: Analysis;
   lastAnalyzed?: string;
   onAnalyzed: (analysis: Analysis) => void;
+  /** Analysis is saved on the project, so only editors and the owner can run it. */
+  canEdit: boolean;
 }
 
-export default function AnalysisTab({ projectId, analysis, lastAnalyzed, onAnalyzed }: Props) {
+export default function AnalysisTab({ projectId, analysis, lastAnalyzed, onAnalyzed, canEdit }: Props) {
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState('');
 
@@ -26,7 +28,9 @@ export default function AnalysisTab({ projectId, analysis, lastAnalyzed, onAnaly
     }
   };
 
-  const runButton = (
+  const runButton = !canEdit ? (
+    <span className="text-xs text-gray-500">Only editors and the owner can run the analysis.</span>
+  ) : (
     <button onClick={run} disabled={analyzing} className={analysis ? 'btn-secondary text-sm' : 'btn-primary'}>
       {analyzing ? (
         <span className="flex items-center gap-2">

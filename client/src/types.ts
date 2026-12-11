@@ -29,12 +29,49 @@ export interface Analysis {
   avg_file_size_lines: number;
 }
 
+/**
+ * The signed-in user's role in a project:
+ * viewer: read, search, ask AI, quality check, chat
+ * editor: also edit, add files, analyze, index
+ * owner:  also delete and manage the team
+ */
+export type ProjectRole = 'owner' | 'editor' | 'viewer';
+export type MemberRole = Exclude<ProjectRole, 'owner'>;
+
+export const canEdit = (role?: ProjectRole) => role === 'owner' || role === 'editor';
+
+export interface UserSummary {
+  id: string;
+  name: string;
+  email: string;
+}
+
+/** GET /projects/:id/members */
+export interface TeamInfo {
+  role: ProjectRole;
+  owner: UserSummary | null;
+  members: (UserSummary & { role: MemberRole; addedAt: string })[];
+  /** Pending invites; only sent to the owner. */
+  invites: { id: string; email: string; role: MemberRole; createdAt: string }[];
+}
+
+/** GET /invites: an invite addressed to the signed-in user. */
+export interface MyInvite {
+  id: string;
+  role: MemberRole;
+  createdAt: string;
+  project: { id: string; name: string; description: string };
+  invitedBy: string;
+}
+
 export interface Project {
   _id: string;
   name: string;
   description: string;
   language: string;
   status: string;
+  /** The signed-in user's role in this project. */
+  role?: ProjectRole;
   files: FileEntry[];
   metadata: {
     totalFiles: number;
