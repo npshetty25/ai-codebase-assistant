@@ -10,7 +10,10 @@ interface EnvConfig {
   JWT_SECRET: string;
   JWT_EXPIRES_IN: string;
   AI_SERVICE_URL: string;
+  AI_SERVICE_TOKEN: string;
   CLIENT_URL: string;
+  CPP_ANALYZER_PATH: string;
+  UPLOAD_DIR: string;
 }
 
 const getEnv = (key: string, fallback?: string): string => {
@@ -28,5 +31,8 @@ export const env: EnvConfig = {
   JWT_SECRET: getEnv("JWT_SECRET"),
   JWT_EXPIRES_IN: getEnv("JWT_EXPIRES_IN", "7d"),
   AI_SERVICE_URL: getEnv("AI_SERVICE_URL", "http://localhost:8000"),
+  AI_SERVICE_TOKEN: getEnv("AI_SERVICE_TOKEN", ""),
   CLIENT_URL: getEnv("CLIENT_URL", "http://localhost:5173"),
+  CPP_ANALYZER_PATH: getEnv("CPP_ANALYZER_PATH", ""),
+  UPLOAD_DIR: getEnv("UPLOAD_DIR", ""),
 };
