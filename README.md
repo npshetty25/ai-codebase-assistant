@@ -1,103 +1,130 @@
 # 🤖 AI Codebase Assistant
 
-A full-stack, AI-powered codebase analysis platform that lets you upload, explore, and semantically search codebases using natural language.
+Upload a codebase as a `.zip`, browse it, search it in plain English, and ask Claude questions about it. Answers cite the files and lines they're based on. Teams can discuss a project in a shared chat, and Claude can answer there too.
 
-![Tech Stack](https://img.shields.io/badge/React-61DAFB?style=flat&logo=react&logoColor=black)
+![React](https://img.shields.io/badge/React-61DAFB?style=flat&logo=react&logoColor=black)
 ![Node.js](https://img.shields.io/badge/Node.js-339933?style=flat&logo=nodedotjs&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat&logo=fastapi&logoColor=white)
 ![MongoDB](https://img.shields.io/badge/MongoDB-47A248?style=flat&logo=mongodb&logoColor=white)
-![Socket.io](https://img.shields.io/badge/Socket.io-010101?style=flat&logo=socketdotio&logoColor=white)
-
----
+![C++](https://img.shields.io/badge/C++20-00599C?style=flat&logo=cplusplus&logoColor=white)
+![Claude](https://img.shields.io/badge/Claude-D97757?style=flat&logo=anthropic&logoColor=white)
 
 ## ✨ Features
 
-- **📦 Codebase Upload** — Upload `.zip` files, automatic extraction with folder structure preservation
-- **📊 AI Analysis** — Get structured summaries with language breakdowns, metrics, and insights
-- **🔍 Semantic Search** — Natural language queries over your codebase using FAISS vector search
-- **💬 Real-time Chat** — Socket.io powered project chat with multi-user rooms and typing indicators
-- **🔐 JWT Authentication** — Secure register/login with role-based access control
-- **🌙 Dark Mode UI** — Modern React frontend with Tailwind CSS glassmorphism design
+- **📦 Upload**: `.zip` up to 50 MB. Skips `node_modules`, build output and `.env` files, and refuses unsafe archive paths.
+- **📁 Browse**: folder tree with filter, syntax-highlighted viewer with line numbers, deep links to `?file=…&lines=…`.
+- **🤖 Ask AI**: retrieval-augmented Q&A with Claude. Answers cite `path:start-end`; click a citation to jump to the code.
+- **🔍 Semantic search**: natural-language search over code using sentence-transformers and FAISS.
+- **📊 Analysis**: language breakdown and size metrics, saved with the project.
+- **🧪 Code quality**: a native C++ analyzer flags unused variables, long functions and complex files.
+- **💬 Team chat**: real-time Socket.io rooms per project. Tick **Ask AI**, or start a message with `@ai`, and Claude answers for everyone.
+- **🔐 Auth**: JWT and bcrypt, every project route checks ownership, login is rate-limited.
 
 ## 🏗 Architecture
 
 ```
-┌─────────────┐     HTTP/WS     ┌─────────────────┐     HTTP      ┌──────────────────┐
-│   React UI  │ ◄─────────────► │  Node.js/Express │ ◄───────────► │  Python/FastAPI   │
-│  (Tailwind) │                 │   + Socket.io    │               │  + FAISS + ST     │
-└─────────────┘                 └────────┬─────────┘               └──────────────────┘
-     :5173                               │                                :8000
-                                         ▼
-                                   ┌──────────┐
-                                   │  MongoDB │
-                                   └──────────┘
+┌──────────────┐  HTTP + WS   ┌─────────────────────┐   HTTP (token)   ┌──────────────────────┐
+│ React client │ ───────────► │ Node/Express server │ ───────────────► │ Python FastAPI       │
+│ Vite  :5173  │              │ + Socket.io  :5000  │                  │ ai-service  :8000    │
+└──────────────┘              └─────────┬───────────┘                  │ sentence-transformers│
+                                        │ spawn                        │ FAISS · Claude API   │
+                                        ├──────────► cpp-analyzer      └──────────────────────┘
+                                        ▼
+                                     MongoDB  (users, projects, projectfiles, chatmessages)
 ```
 
-## 📁 Project Structure
+**How Ask AI works:** the question is embedded and the 8 most similar code chunks (40-line windows) are pulled from the project's FAISS index. Those chunks and the recent conversation go to Claude (`claude-opus-5-5` by default), which answers with citations.
 
-```
-ai-codebase-assistant/
-├── client/          # React + Tailwind frontend
-├── server/          # Node.js + Express + Socket.io backend
-└── ai-service/      # Python + FastAPI AI engine
-```
+## 🚀 Quick start with Docker
 
-## 🚀 Quick Start
-
-### Prerequisites
-- Node.js 18+, Python 3.10+, MongoDB
-
-### 1. Clone
 ```bash
-git clone https://github.com/<your-username>/ai-codebase-assistant.git
-cd ai-codebase-assistant
+cp .env.example .env    # fill in ANTHROPIC_API_KEY, JWT_SECRET, AI_SERVICE_TOKEN
+docker compose up --build
 ```
 
-### 2. Backend
-```bash
-cd server
-npm install
-cp .env.example .env   # Configure your MongoDB URI and JWT secret
-npm run dev             # Starts on :5000
-```
+Open http://localhost:5173. The first "Generate Embeddings" downloads the embedding model (~90 MB).
 
-### 3. AI Service
+## 🛠 Local development
+
+Prerequisites: Node.js 20+, Python 3.10+, MongoDB, CMake and a C++20 compiler (only for the code-quality tab).
+
+**1. AI service** (port 8000)
 ```bash
 cd ai-service
 python -m venv venv
-.\venv\Scripts\activate    # Windows
-pip install -r requirements.txt
-python -m app.main         # Starts on :8000
+venv\Scripts\activate            # Windows  (source venv/bin/activate elsewhere)
+pip install -r requirements-dev.txt
+cp .env.example .env              # set ANTHROPIC_API_KEY and AI_SERVICE_TOKEN
+python -m app.main
 ```
 
-### 4. Frontend
+**2. C++ analyzer** (optional)
+```bash
+cd cpp-analyzer
+cmake -S . -B build              # add  -G "MinGW Makefiles"  for MinGW on Windows
+cmake --build build --config Release
+```
+The server finds the binary in `cpp-analyzer/build/`, or set `CPP_ANALYZER_PATH`.
+
+**3. Server** (port 5000)
+```bash
+cd server
+npm install
+cp .env.example .env              # MONGO_URI, JWT_SECRET, same AI_SERVICE_TOKEN as above
+npm run migrate:files             # once, only if you have data from an older version
+npm run dev
+```
+
+**4. Client** (port 5173)
 ```bash
 cd client
 npm install
-npm run dev                # Starts on :5173
+npm run dev                       # VITE_SERVER_URL in client/.env if the server isn't on :5000
 ```
 
-## 📡 API Endpoints
+## 🧪 Tests
+
+```bash
+cd server && npm test              # zip safety, rate limiting
+cd ai-service && pytest -q         # chunking, RAG prompt/response handling, API auth
+cd client && npm run build         # type-check + build
+```
+CI runs all of these plus a C++ build on every push (`.github/workflows/ci.yml`).
+
+## 📡 API
+
+All routes are under `/api` and need `Authorization: Bearer <jwt>` except register and login.
 
 | Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/api/auth/register` | Register |
-| `POST` | `/api/auth/login` | Login |
-| `POST` | `/api/upload/codebase` | Upload zip |
-| `GET` | `/api/projects` | List projects |
-| `POST` | `/api/ask/:id/analyze` | AI analysis |
-| `POST` | `/api/ask/:id/embed` | Generate embeddings |
-| `POST` | `/api/ask/:id/query` | Semantic search |
+|---|---|---|
+| `POST` | `/auth/register`, `/auth/login` | Get a JWT (rate-limited) |
+| `GET` | `/auth/me` | Current user |
+| `POST` | `/upload/codebase` | Multipart: `codebase` (.zip), `name`, `description` |
+| `GET` | `/projects` | Your projects |
+| `GET` / `PUT` / `DELETE` | `/projects/:id` | Project with file list / update / delete everything |
+| `GET` | `/projects/:id/file?path=…` | One file's content |
+| `POST` | `/projects/:id/files` | Add or replace files as JSON |
+| `POST` | `/ask/:id/analyze` | Language and size summary |
+| `POST` | `/ask/:id/embed` | Build the search index |
+| `POST` | `/ask/:id/query` | Semantic search `{ query, topK }` |
+| `POST` | `/ask/:id/question` | Ask Claude `{ question, history? }` |
+| `POST` | `/ask/:id/cpp-analyze` | Run the C++ analyzer |
+| `GET` / `POST` | `/chat/:id/history`, `/chat/:id/message` | Chat over REST |
 
-## 🛠 Tech Stack
+**Socket.io events:** client sends `chat:join`, `chat:leave`, `chat:message`, `chat:typing`, `chat:stop-typing`. Server sends `chat:message`, `chat:room-info`, `chat:user-joined`, `chat:user-left`, `chat:typing`, `chat:stop-typing`, `chat:ai-thinking`, `chat:ai-error`, `chat:error`.
 
-| Layer | Technology |
-|-------|-----------|
-| Frontend | React, TypeScript, Tailwind CSS, Vite |
-| Backend | Node.js, Express, Socket.io, Mongoose |
-| AI Engine | Python, FastAPI, sentence-transformers, FAISS |
-| Database | MongoDB |
-| Auth | JWT + bcrypt |
+## ⚙️ Configuration
+
+| Variable | Where | Default | Notes |
+|---|---|---|---|
+| `ANTHROPIC_API_KEY` | ai-service | none | Needed for Ask AI |
+| `CLAUDE_MODEL` | ai-service | `claude-opus-5-5` | |
+| `CLAUDE_EFFORT` | ai-service | `medium` | `low` … `max`: higher is more thorough but slower and costlier |
+| `AI_SERVICE_TOKEN` | server + ai-service | empty | Shared secret. Set it everywhere except quick local tests |
+| `CHUNK_SIZE` / `CHUNK_OVERLAP` | ai-service | `40` / `8` | Lines per search chunk. Re-index projects after changing |
+| `JWT_SECRET`, `MONGO_URI` | server | none | Required |
+| `CLIENT_URL` | server | `http://localhost:5173` | Comma-separate several origins |
+| `VITE_SERVER_URL` | client | `http://localhost:5000` | |
 
 ## 📄 License
 
