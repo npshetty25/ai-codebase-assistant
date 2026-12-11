@@ -10,6 +10,10 @@ from .schemas import (
     QueryRequest,
     QueryResult,
     QueryResponse,
+    HistoryTurn,
+    AskRequest,
+    AskSource,
+    AskResponse,
 )
 
 __all__ = [
@@ -23,4 +27,8 @@ __all__ = [
     "QueryRequest",
     "QueryResult",
     "QueryResponse",
+    "HistoryTurn",
+    "AskRequest",
+    "AskSource",
+    "AskResponse",
 ]
