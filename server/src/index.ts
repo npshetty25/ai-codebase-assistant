@@ -9,19 +9,23 @@ import { initializeSockets } from "./sockets";
 
 // ─── Express App ─────────────────────────────────────────────
 const app = express();
+app.set("trust proxy", 1); // correct client IPs behind nginx/docker for rate limiting
+
+// CLIENT_URL may list several origins separated by commas
+const allowedOrigins = env.CLIENT_URL.split(",").map((o) => o.trim()).filter(Boolean);
 const server = http.createServer(app);
 
 // ─── Socket.io Setup ─────────────────────────────────────────
 const io = new SocketIOServer(server, {
   cors: {
-    origin: env.CLIENT_URL,
+    origin: allowedOrigins,
     methods: ["GET", "POST"],
   },
   maxHttpBufferSize: 1e7, // 10MB max payload for socket messages
 });
 
 // ─── Global Middlewares ──────────────────────────────────────
-app.use(cors({ origin: env.CLIENT_URL, credentials: true }));
+app.use(cors({ origin: allowedOrigins, credentials: true }));
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true }));
 
