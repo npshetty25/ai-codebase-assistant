@@ -1,6 +1,14 @@
 import mongoose, { Document, Schema, Types } from "mongoose";
 
 // ─── Interface ───────────────────────────────────────────────
+// A code location an AI answer was based on
+export interface ChatSource {
+  path: string;
+  startLine: number;
+  endLine: number;
+  score?: number;
+}
+
 export interface IChatMessage extends Document {
   project: Types.ObjectId;
   sender: Types.ObjectId;
@@ -11,6 +19,7 @@ export interface IChatMessage extends Document {
     codeSnippet?: string;
     language?: string;
     filePath?: string;
+    sources?: ChatSource[];
   };
   createdAt: Date;
   updatedAt: Date;
@@ -38,7 +47,7 @@ const chatMessageSchema = new Schema<IChatMessage>(
     content: {
       type: String,
       required: [true, "Message content is required"],
-      maxlength: [5000, "Message must be at most 5000 characters"],
+      maxlength: [20000, "Message must be at most 20000 characters"],
     },
     type: {
       type: String,
@@ -49,6 +58,15 @@ const chatMessageSchema = new Schema<IChatMessage>(
       codeSnippet: { type: String },
       language: { type: String },
       filePath: { type: String },
+      sources: [
+        {
+          _id: false,
+          path: { type: String },
+          startLine: { type: Number },
+          endLine: { type: Number },
+          score: { type: Number },
+        },
+      ],
     },
   },
   {
