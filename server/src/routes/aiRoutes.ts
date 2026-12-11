@@ -1,34 +1,39 @@
 import { Router } from "express";
-import { authenticate } from "../middlewares";
+import { authenticate, rateLimit } from "../middlewares";
 
 // Import directly to avoid circular dependency issues
-import { askAnalyze, askEmbed, askQuery } from "../controllers/aiController";
+import {
+  askAnalyze,
+  askEmbed,
+  askQuery,
+  askQuestion,
+  runCppAnalysis,
+} from "../controllers/aiController";
 
 const router = Router();
 
-// All AI routes require authentication
 router.use(authenticate);
 
-/**
- * @route   POST /api/ask/:projectId/analyze
- * @desc    Send project codebase to AI for analysis
- * @access  Private
- */
+// Claude calls cost money: 30 questions per IP per 5 minutes
+const askLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  max: 30,
+  message: "You're asking questions too quickly. Please wait a moment.",
+});
+
+/** POST /api/ask/:projectId/analyze      Language and size summary */
 router.post("/:projectId/analyze", askAnalyze);
 
-/**
- * @route   POST /api/ask/:projectId/embed
- * @desc    Generate and store embeddings for a project
- * @access  Private
- */
+/** POST /api/ask/:projectId/embed        Build the vector index for search and Q&A */
 router.post("/:projectId/embed", askEmbed);
 
-/**
- * @route   POST /api/ask/:projectId/query
- * @desc    Semantic search over embedded codebase
- * @access  Private
- * @body    { query: string, topK?: number }
- */
+/** POST /api/ask/:projectId/query        Semantic code search */
 router.post("/:projectId/query", askQuery);
+
+/** POST /api/ask/:projectId/question     Ask Claude about the code (RAG) */
+router.post("/:projectId/question", askLimiter, askQuestion);
+
+/** POST /api/ask/:projectId/cpp-analyze  Run the native static analyzer */
+router.post("/:projectId/cpp-analyze", runCppAnalysis);
 
 export default router;
