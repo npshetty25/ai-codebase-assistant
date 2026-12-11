@@ -1,37 +1,39 @@
 import path from "path";
 import fs from "fs";
 import AdmZip from "adm-zip";
+import type { ProjectFileInput } from "../models";
 
 // File extensions we consider as source code
 const CODE_EXTENSIONS = new Set([
-  ".js", ".ts", ".jsx", ".tsx", ".py", ".java", ".c", ".cpp", ".h",
+  ".js", ".ts", ".jsx", ".tsx", ".py", ".java", ".c", ".cpp", ".cc", ".hpp", ".h",
   ".cs", ".go", ".rs", ".rb", ".php", ".swift", ".kt", ".scala",
   ".vue", ".svelte", ".html", ".css", ".scss", ".less", ".sass",
   ".json", ".yaml", ".yml", ".toml", ".xml", ".md", ".txt",
   ".sql", ".sh", ".bash", ".zsh", ".ps1", ".bat", ".cmd",
-  ".dockerfile", ".env", ".gitignore", ".editorconfig",
+  ".dockerfile", ".gitignore", ".editorconfig",
   ".graphql", ".proto", ".r", ".m", ".lua", ".dart", ".ex", ".exs",
 ]);
 
 // Directories/files to skip during extraction
 const SKIP_PATTERNS = [
   "node_modules", "__pycache__", ".git", ".svn", ".hg",
-  "dist", "build", ".next", ".nuxt", "vendor",
-  ".DS_Store", "Thumbs.db", ".env.local",
+  "dist", "build", ".next", ".nuxt", "vendor", "venv", ".venv",
+  ".DS_Store", "Thumbs.db",
 ];
 
-interface ExtractedFile {
-  filename: string;
-  path: string;
-  content: string;
-  language: string;
-  sizeBytes: number;
-}
+// Never import secrets files, even if they look like text
+const SECRET_FILE = /^\.env(\..*)?$/i;
+
+const MAX_FILE_BYTES = 1 * 1024 * 1024; // skip single files over 1 MB
+const MAX_TOTAL_BYTES = 200 * 1024 * 1024; // refuse archives that expand past 200 MB
+const MAX_FILES = 5000;
+
+export type ExtractedFile = ProjectFileInput;
 
 /**
  * Detect language from file extension.
  */
-function detectLanguage(filename: string): string {
+export function detectLanguage(filename: string): string {
   const ext = path.extname(filename).toLowerCase();
   const langMap: Record<string, string> = {
     ".js": "javascript", ".jsx": "javascript",
@@ -39,7 +41,7 @@ function detectLanguage(filename: string): string {
     ".py": "python",
     ".java": "java",
     ".c": "c", ".h": "c",
-    ".cpp": "cpp",
+    ".cpp": "cpp", ".cc": "cpp", ".hpp": "cpp",
     ".cs": "csharp",
     ".go": "go",
     ".rs": "rust",
@@ -73,54 +75,77 @@ function shouldSkip(filePath: string): boolean {
 }
 
 /**
- * Extract a zip file to a target directory, preserving folder structure.
- * Returns an array of extracted file metadata for MongoDB.
+ * Resolve an archive entry name inside extractDir.
+ * Returns null for entries that would escape the directory ("Zip Slip":
+ * names like "../../etc/passwd", absolute paths or drive letters).
  */
-export function extractZip(
-  zipPath: string,
-  extractDir: string
-): ExtractedFile[] {
+export function safeJoin(extractDir: string, entryName: string): string | null {
+  const root = path.resolve(extractDir);
+  const normalized = entryName.replace(/\\/g, "/");
+
+  if (normalized.startsWith("/") || /^[a-zA-Z]:/.test(normalized)) {
+    return null;
+  }
+
+  const fullPath = path.resolve(root, normalized);
+  if (fullPath !== root && !fullPath.startsWith(root + path.sep)) {
+    return null;
+  }
+  return fullPath;
+}
+
+/**
+ * Extract a zip file to a target directory, preserving folder structure.
+ * Returns the extracted file records to store in MongoDB.
+ */
+export function extractZip(zipPath: string, extractDir: string): ExtractedFile[] {
   const zip = new AdmZip(zipPath);
   const entries = zip.getEntries();
   const extractedFiles: ExtractedFile[] = [];
+  let totalBytes = 0;
 
-  // Ensure extraction directory exists
   if (!fs.existsSync(extractDir)) {
     fs.mkdirSync(extractDir, { recursive: true });
   }
 
   for (const entry of entries) {
-    // Skip directories, hidden files, and ignored patterns
     if (entry.isDirectory) continue;
     if (shouldSkip(entry.entryName)) continue;
+    if (SECRET_FILE.test(entry.name)) continue;
 
     const ext = path.extname(entry.name).toLowerCase();
-
-    // Only process code files
     if (!CODE_EXTENSIONS.has(ext) && !entry.name.startsWith(".")) continue;
 
-    // Skip files larger than 1MB (likely not source code)
-    if (entry.header.size > 1 * 1024 * 1024) continue;
+    // header.size is the declared uncompressed size
+    if (entry.header.size > MAX_FILE_BYTES) continue;
 
-    // Preserve folder structure in the extraction directory
-    const relativePath = entry.entryName;
-    const fullPath = path.join(extractDir, relativePath);
-    const dir = path.dirname(fullPath);
-
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
+    const fullPath = safeJoin(extractDir, entry.entryName);
+    if (!fullPath) {
+      throw new Error(`Archive contains an unsafe path: ${entry.entryName}`);
     }
 
-    // Extract file
-    const content = entry.getData().toString("utf8");
+    const data = entry.getData();
+    // Check the real size too: the header can lie
+    if (data.length > MAX_FILE_BYTES) continue;
+
+    totalBytes += data.length;
+    if (totalBytes > MAX_TOTAL_BYTES) {
+      throw new Error("Archive is too large once extracted (limit 200 MB).");
+    }
+    if (extractedFiles.length >= MAX_FILES) {
+      throw new Error(`Archive has too many source files (limit ${MAX_FILES}).`);
+    }
+
+    fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+    const content = data.toString("utf8");
     fs.writeFileSync(fullPath, content, "utf8");
 
     extractedFiles.push({
       filename: entry.name,
-      path: relativePath,
+      path: entry.entryName.replace(/\\/g, "/"),
       content,
       language: detectLanguage(entry.name),
-      sizeBytes: entry.header.size,
+      sizeBytes: data.length,
     });
   }
 
