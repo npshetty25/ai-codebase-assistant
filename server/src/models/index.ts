@@ -1,8 +1,11 @@
 export { User } from "./User";
 export type { IUser } from "./User";
 
-export { Project } from "./Project";
-export type { IProject } from "./Project";
+export { Project, MEMBER_ROLES } from "./Project";
+export type { IProject, IProjectMember, MemberRole } from "./Project";
+
+export { ProjectInvite } from "./ProjectInvite";
+export type { IProjectInvite, InviteStatus } from "./ProjectInvite";
 
 export { ProjectFile } from "./ProjectFile";
 export type { IProjectFile, ProjectFileInput } from "./ProjectFile";

@@ -2,10 +2,22 @@ import mongoose, { Document, Schema, Types } from "mongoose";
 
 // ─── Interface ───────────────────────────────────────────────
 // File contents are stored in the ProjectFile collection, not here.
+
+/** Roles a member can be given. The owner is stored separately in `owner`. */
+export type MemberRole = "editor" | "viewer";
+export const MEMBER_ROLES: readonly MemberRole[] = ["editor", "viewer"];
+
+export interface IProjectMember {
+  user: Types.ObjectId;
+  role: MemberRole;
+  addedAt: Date;
+}
+
 export interface IProject extends Document {
   name: string;
   description: string;
   owner: Types.ObjectId;
+  members: IProjectMember[];
   language: string;
   repoUrl?: string;
   storagePath?: string;
@@ -42,6 +54,20 @@ const projectSchema = new Schema<IProject>(
       ref: "User",
       required: [true, "Project must have an owner"],
       index: true,
+    },
+    // People the owner shared the project with (added by accepting an invite)
+    members: {
+      type: [
+        new Schema<IProjectMember>(
+          {
+            user: { type: Schema.Types.ObjectId, ref: "User", required: true },
+            role: { type: String, enum: MEMBER_ROLES, required: true },
+            addedAt: { type: Date, default: Date.now },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
     },
     language: {
       type: String,
@@ -91,6 +117,7 @@ const projectSchema = new Schema<IProject>(
 
 // ─── Indexes ─────────────────────────────────────────────────
 projectSchema.index({ owner: 1, status: 1 });
+projectSchema.index({ "members.user": 1 });
 // MongoDB text indexes treat a field called "language" as the text-search
 // language, and reject values like "javascript". Point the override at a
 // field we never set so the project's programming language is ignored.

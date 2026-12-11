@@ -3,5 +3,12 @@ export { aiService, AIServiceClient, describeAIError, parseNdjson } from "./aiSe
 export type { AskHistoryTurn, AskResponse, AskSource, AskStreamEvent } from "./aiService";
 export { cppAnalyzerService } from "./cppAnalyzerService";
 export type { CppAnalysisResult } from "./cppAnalyzerService";
-export { getAccessibleProject } from "./projectAccess";
+export {
+  getAccessibleProject,
+  getProjectAccess,
+  roleOf,
+  hasRole,
+  accessibleProjectsFilter,
+} from "./projectAccess";
+export type { ProjectRole } from "./projectAccess";
 export { askProjectQuestion, streamProjectQuestion } from "./askService";
