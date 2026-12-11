@@ -18,7 +18,8 @@ Upload a codebase as a `.zip`, browse it, search it in plain English, and ask Cl
 - **📊 Analysis**: language breakdown and size metrics, saved with the project.
 - **🧪 Code quality**: a native C++ analyzer flags unused variables, long functions and complex files.
 - **💬 Team chat**: real-time Socket.io rooms per project. Tick **Ask AI**, or start a message with `@ai`, and Claude's answer streams into the room for everyone.
-- **🔐 Auth**: JWT and bcrypt, every project route checks ownership, login is rate-limited.
+- **👥 Sharing**: invite people by email as **editor** or **viewer**. They accept from their dashboard and get the project, its search, Ask AI and chat. The owner can change roles, remove members or revoke invites, and members can leave.
+- **🔐 Auth**: JWT and bcrypt. Every project route and chat room checks the user's role, and login is rate-limited.
 
 ## 🏗 Architecture
 
@@ -102,12 +103,19 @@ All routes are under `/api` and need `Authorization: Bearer <jwt>` except regist
 | `POST` | `/auth/register`, `/auth/login` | Get a JWT (rate-limited) |
 | `GET` | `/auth/me` | Current user |
 | `POST` | `/upload/codebase` | Multipart: `codebase` (.zip), `name`, `description` |
-| `GET` | `/projects` | Your projects |
-| `GET` / `PUT` / `DELETE` | `/projects/:id` | Project with file list / update / delete everything |
+| `GET` | `/projects` | Your projects and those shared with you (each has `role`) |
+| `GET` / `PUT` / `DELETE` | `/projects/:id` | Project with file list and your `role` / update (editor) / delete everything (owner) |
 | `GET` | `/projects/:id/file?path=…` | One file's content |
-| `POST` | `/projects/:id/files` | Add or replace files as JSON |
-| `POST` | `/ask/:id/analyze` | Language and size summary |
-| `POST` | `/ask/:id/embed` | Build the search index |
+| `POST` | `/projects/:id/files` | Add or replace files as JSON (editor) |
+| `GET` | `/projects/:id/members` | Owner, members, and (for the owner) pending invites |
+| `POST` | `/projects/:id/invites` | Invite `{ email, role: "editor" \| "viewer" }` (owner) |
+| `DELETE` | `/projects/:id/invites/:inviteId` | Revoke a pending invite (owner) |
+| `PATCH` | `/projects/:id/members/:userId` | Change a member's role `{ role }` (owner) |
+| `DELETE` | `/projects/:id/members/:userId` | Remove a member (owner), or leave (yourself) |
+| `GET` | `/invites` | Pending invites for your email |
+| `POST` | `/invites/:inviteId/accept`, `/invites/:inviteId/decline` | Answer an invite |
+| `POST` | `/ask/:id/analyze` | Language and size summary (editor) |
+| `POST` | `/ask/:id/embed` | Build the search index (editor) |
 | `POST` | `/ask/:id/query` | Semantic search `{ query, topK }` |
 | `POST` | `/ask/:id/question` | Ask Claude `{ question, history? }`, whole answer at once |
 | `POST` | `/ask/:id/question/stream` | Same body; Server-Sent Events, see below |
@@ -118,7 +126,17 @@ All routes are under `/api` and need `Authorization: Bearer <jwt>` except regist
 `{type:"sources", sources}`, `{type:"delta", text}` (many), `{type:"done", answer, model, stop_reason}` or `{type:"error", status, message}`.
 Problems found before streaming starts (no access, not indexed, AI service down) come back as normal JSON errors.
 
-**Socket.io events:** client sends `chat:join`, `chat:leave`, `chat:message`, `chat:typing`, `chat:stop-typing`. Server sends `chat:message`, `chat:room-info`, `chat:user-joined`, `chat:user-left`, `chat:typing`, `chat:stop-typing`, `chat:ai-thinking`, `chat:ai-error`, `chat:error`, plus, for `@ai` answers, `chat:ai-start` `{streamId, sources}` and `chat:ai-delta` `{streamId, text}`. The saved AI message then arrives as `chat:message` with the same `streamId` and replaces the streamed text.
+**Socket.io events:** client sends `chat:join`, `chat:leave`, `chat:message`, `chat:typing`, `chat:stop-typing`. Server sends `chat:message`, `chat:room-info`, `chat:user-joined`, `chat:user-left`, `chat:typing`, `chat:stop-typing`, `chat:ai-thinking`, `chat:ai-error`, `chat:error`, plus, for `@ai` answers, `chat:ai-start` `{streamId, sources}` and `chat:ai-delta` `{streamId, text}`. The saved AI message then arrives as `chat:message` with the same `streamId` and replaces the streamed text. `chat:removed` `{projectId, message}` tells a socket it lost access: the user was removed, or the project was deleted.
+
+**Roles:**
+
+| Role | Can do |
+|---|---|
+| viewer | open the project and its files, search, Ask AI, run the quality check, chat |
+| editor | everything a viewer can, plus edit details, add files, analyze, (re)index |
+| owner | everything, plus delete the project and manage members and invites |
+
+Invites are addressed to an email; nothing is mailed. The invite appears on the dashboard of whoever signs in with that address, including someone who registers later. No access gives 404, so project IDs can't be probed. Too low a role gives 403.
 
 ## ⚙️ Configuration
 

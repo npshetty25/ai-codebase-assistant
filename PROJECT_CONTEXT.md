@@ -1,7 +1,7 @@
 # AI Codebase Assistant — Full Project Context (Mega Prompt)
 
 > Paste this whole file into a new Claude session before asking for changes.
-> Last updated: 2026-12-11, after the RAG / security / scaling / UI / DevOps overhaul and streamed Ask AI answers.
+> Last updated: 2026-12-11, after the RAG / security / scaling / UI / DevOps overhaul, streamed Ask AI answers and project sharing.
 
 ---
 
@@ -19,6 +19,8 @@ A full-stack web app where a user:
 8. Chats with teammates in a per-project Socket.io room. Messages starting with `@ai` (or sent with the "Ask AI" toggle) are also answered by Claude in the room.
 
 Claude's answers stream token by token, both in the Ask tab and in chat.
+
+The owner can share a project by inviting people by email as **editor** or **viewer**. Invitees accept from their dashboard, and the team then shares the project and its chat room.
 
 ---
 
@@ -47,14 +49,18 @@ Deployment: `docker-compose.yml` (mongo, ai-service, server with the C++ binary 
 
 **Pattern:** `routes/ → controllers/ → services/ + models/`. Wrap handlers in `utils/asyncHandler` and throw `utils/ApiError` (`badRequest`, `unauthorized`, `forbidden`, `notFound`, `conflict`, `internal`, or `new ApiError(status, msg)`). `middlewares/errorHandler.ts` turns these into `{ success:false, statusCode, message }`. Success responses look like `{ success, message?, data }`.
 
-**Access control:** every route and socket event that takes a projectId calls `services/projectAccess.ts → getAccessibleProject(projectId, userId, { withStoragePath? })`, which returns 404 for invalid or someone else's projects.
+**Access control:** every route and socket event that takes a projectId calls `services/projectAccess.ts → getAccessibleProject(projectId, userId, { withStoragePath?, minRole? })`. `getProjectAccess` takes the same arguments and returns `{ project, role }`. Roles are `owner > editor > viewer`, with `minRole` defaulting to `viewer`. Invalid IDs and projects the user isn't in give 404 (no probing); members below `minRole` get 403. Helpers: `roleOf(project, userId)`, `hasRole(role, min)`, `accessibleProjectsFilter(userId)` (`$or` owner / `members.user`).
+- viewer: read, search, Ask AI, cpp-analyze, chat.
+- editor: also `PUT /projects/:id`, `POST /projects/:id/files`, analyze, embed.
+- owner: also delete, invites, member roles and removal.
 
 **Env (`config/env.ts`):** `PORT`, `NODE_ENV`, `MONGO_URI`\*, `JWT_SECRET`\*, `JWT_EXPIRES_IN`, `AI_SERVICE_URL`, `AI_SERVICE_TOKEN`, `CLIENT_URL` (comma-separated origins), `CPP_ANALYZER_PATH`, `UPLOAD_DIR`. See `server/.env.example`.
 
 **Models**
 - `User`: name, email (unique), password (bcrypt, `select:false`), role.
-- `Project`: name, description, owner, language, repoUrl, `storagePath` (`select:false`, stripped from JSON), status, `metadata {totalFiles, totalLines, lastAnalyzed, embeddedAt, embeddedChunks}`, `analysis` (last /analyze result). Text index uses `language_override: "textSearchLanguage"`, because the default override broke saves with `language: "javascript"`.
+- `Project`: name, description, owner, `members [{user, role: editor|viewer, addedAt}]` (indexed on `members.user`), language, repoUrl, `storagePath` (`select:false`, stripped from JSON), status, `metadata {totalFiles, totalLines, lastAnalyzed, embeddedAt, embeddedChunks}`, `analysis` (last /analyze result). Text index uses `language_override: "textSearchLanguage"`, because the default override broke saves with `language: "javascript"`.
 - `ProjectFile` (one document per file): project, filename, path, content, language, sizeBytes. Unique on `{project, path}`.
+- `ProjectInvite`: project, email (lowercase), role, invitedBy, status `pending|accepted|declined|revoked`, respondedAt. Partial unique index on `{project, email}` while pending, so re-inviting updates the role. No email is sent: invites show up for whoever signs in with that address. Deleted with the project.
 - `ChatMessage`: project, sender, senderName, content (≤ 20000), type `user|ai|system`, `metadata {codeSnippet, language, filePath, sources[{path,startLine,endLine,score}]}`.
 
 **REST API (`/api`)**: see README "API" table. Notable routes: `GET /projects/:id` returns the file list without contents; `GET /projects/:id/file?path=` returns one file; `POST /ask/:id/question` asks Claude, and `POST /ask/:id/question/stream` does the same as Server-Sent Events (`data: {type: sources|delta|done|error}`; both are rate-limited to 30 per 5 minutes per IP; errors before streaming starts are normal JSON errors; closing the request aborts the call to Claude); `DELETE /projects/:id` removes files, chat, disk folder and FAISS index.
@@ -63,7 +69,9 @@ Deployment: `docker-compose.yml` (mongo, ai-service, server with the C++ binary 
 
 **Middleware:** `authenticate`, `authorize`, `uploadZip` (saves as `.zip` under `UPLOAD_DIR`), `rateLimit` (in-memory, single process).
 
-**Socket.io (`sockets/chatHandler.ts`):** JWT handshake. `chat:join` checks project access, and a socket can only message or type in rooms it joined. Message `type` is always `user` from clients. `@ai …` triggers Claude: emits `chat:ai-thinking`, `chat:ai-start {streamId, sources}`, then `chat:ai-delta {streamId, text}` (batched every 50 ms by `sockets/batchDeltas.ts`), then the saved `ai` message as `chat:message` with the same `streamId` (the client swaps the stream for it), or `chat:ai-error {streamId}`. Presence is sent as `[{id, name}]`.
+**Sharing (`controllers/memberController.ts`, `routes/inviteRoutes.ts`):** `GET /projects/:id/members` (any member; invites only for the owner), `POST /projects/:id/invites` (owner, rate-limited 30 per 15 min, max 50 pending), `DELETE /projects/:id/invites/:inviteId`, `PATCH|DELETE /projects/:id/members/:userId` (owner; members may DELETE themselves to leave; the owner can't leave), `GET /invites`, `POST /invites/:id/accept|decline` (only for the invite's email; accept uses an atomic `$push` guarded by `members.user: {$ne}`).
+
+**Socket.io (`sockets/chatHandler.ts`):** JWT handshake. `chat:join` checks project access, and a socket can only message or type in rooms it joined. Access is re-checked on every `chat:message`. `evictFromProject(projectId, message, userId?)` removes sockets from a room and sends `chat:removed`; it's called when a member is removed or leaves, and for everyone when the project is deleted. Message `type` is always `user` from clients. `@ai …` triggers Claude: emits `chat:ai-thinking`, `chat:ai-start {streamId, sources}`, then `chat:ai-delta {streamId, text}` (batched every 50 ms by `sockets/batchDeltas.ts`), then the saved `ai` message as `chat:message` with the same `streamId` (the client swaps the stream for it), or `chat:ai-error {streamId}`. Presence is sent as `[{id, name}]`.
 
 **Scripts:** `npm run dev | build | lint | test | migrate:files`. The migration moves files from old inline `projects.files` into `projectfiles` and fixes indexes. Run it once on old databases.
 
@@ -90,10 +98,10 @@ Deployment: `docker-compose.yml` (mongo, ai-service, server with the C++ binary 
 ## 6. Client (`client/src`)
 
 - `config.ts`: `SERVER_URL` from `VITE_SERVER_URL`. `types.ts`: shared types plus `errorMessage(err, fallback)`.
-- `services/api.ts`: `authAPI`, `projectsAPI` (incl. `file`), `uploadAPI`, `aiAPI` (`analyze`, `embed`, `query`, `question`, `questionStream`, `cppAnalyze`), `chatAPI`. A 401 redirects to `/login` except on `/auth/*` calls. `questionStream` uses `fetch` + `lib/sse.ts` (`readSseJson`), because axios can't stream in browsers and EventSource can't POST or send headers.
+- `services/api.ts`: `authAPI`, `projectsAPI` (incl. `file`), `uploadAPI`, `aiAPI` (`analyze`, `embed`, `query`, `question`, `questionStream`, `cppAnalyze`), `teamAPI` (`members`, `invite`, `revokeInvite`, `updateMember`, `removeMember`), `invitesAPI` (`mine`, `accept`, `decline`), `chatAPI`. `types.ts` has `ProjectRole`, `MemberRole`, `TeamInfo`, `MyInvite` and `canEdit(role)`. A 401 redirects to `/login` except on `/auth/*` calls. `questionStream` uses `fetch` + `lib/sse.ts` (`readSseJson`), because axios can't stream in browsers and EventSource can't POST or send headers.
 - `lib/highlight.ts`: highlight.js common languages, github-dark theme. Plain text above 200 KB.
-- Components: `FileTree`, `CodeViewer` (gutter, highlighted range, scroll-to-line, fixed 20 px lines), `Markdown` (GFM, highlighted fences, clickable `path:a-b` citations), `project/{FilesTab, AskTab (+SourceList, StreamingCursor), SearchTab, AnalysisTab, QualityTab}`. AskTab streams answers, has a Stop button (AbortController), and keeps partial text marked "interrupted" if the stream fails midway.
-- Pages: `DashboardPage`, `ProjectViewPage` (tab and file state in URL search params), `ChatPage` (Ask AI toggle, `@ai`, streamed Markdown answers kept in a separate `streams` state until the saved message arrives, sources open the project at that line), `LoginPage`, `RegisterPage`. `ProjectViewPage` and `ChatPage` are lazy-loaded.
+- Components: `FileTree`, `CodeViewer` (gutter, highlighted range, scroll-to-line, fixed 20 px lines), `Markdown` (GFM, highlighted fences, clickable `path:a-b` citations), `project/{FilesTab, AskTab (+SourceList, StreamingCursor), SearchTab, AnalysisTab, QualityTab, TeamTab}`. SearchTab and AnalysisTab take `canEdit` and hide index or analyze for viewers. TeamTab: the owner invites, changes roles, removes members and revokes invites; others see the team and can leave. AskTab streams answers, has a Stop button (AbortController), and keeps partial text marked "interrupted" if the stream fails midway.
+- Pages: `DashboardPage` (pending invites with Accept/Decline, a "shared · role" badge, delete only for owners), `ProjectViewPage` (tab and file state in URL search params; a "you're a viewer/editor" badge), `ChatPage` (Ask AI toggle, `@ai`, streamed Markdown answers kept in a separate `streams` state until the saved message arrives, sources open the project at that line, and on `chat:removed` it shows the reason and hides the input), `LoginPage`, `RegisterPage`. `ProjectViewPage` and `ChatPage` are lazy-loaded.
 - Styling: dark Tailwind, `brand-*` (indigo) and `surface-*` (slate), classes `card`, `btn-primary`, `btn-secondary`, `btn-danger`, `input-field`, `label`, `.markdown`.
 
 ---
@@ -104,7 +112,11 @@ Deployment: `docker-compose.yml` (mongo, ai-service, server with the C++ binary 
   - A chat answer is saved only when it finishes, so someone who joins mid-answer sees only the rest of it.
   - A chat answer that fails midway is not saved.
   - Chat answers keep running if the asker leaves.
-- Projects are single-owner; there's no sharing or invite model yet, so "team chat" is effectively one user plus other tabs or sessions.
+- ~~Projects are single-owner~~ Done: sharing with owner / editor / viewer roles and email invites. Still open:
+  - Invites aren't emailed; the invitee has to sign in to see them.
+  - Ownership can't be transferred.
+  - Invites don't expire.
+  - Room eviction only reaches sockets on this server process.
 - Rate limiting and chat presence are in-memory, so they work for one server process only (use Redis to scale out).
 - JWT is kept in `localStorage`.
 - The C++ analyzers are heuristics, not real parsers (consider tree-sitter or clang-tidy).
@@ -116,7 +128,7 @@ Deployment: `docker-compose.yml` (mongo, ai-service, server with the C++ binary 
 
 ## 8. Conventions
 
-- Server: `asyncHandler` + `ApiError`; always go through `getAccessibleProject`; never return `storagePath`; clients can't set message `type`.
+- Server: `asyncHandler` + `ApiError`; always go through `getAccessibleProject` / `getProjectAccess`, with the right `minRole` for anything that changes the project; never return `storagePath`; clients can't set message `type`.
 - Python: schemas in `models/schemas.py` with camelCase aliases on requests; routers in `api/`, logic in `services/`; keep `SYSTEM_PROMPT` constant (cache-friendly).
 - Client: API calls only via `services/api.ts`; reuse `errorMessage`; Tailwind tokens above.
 - Tests: `server/tests` (vitest), `ai-service/tests` (pytest). Keep them passing; CI runs them.
