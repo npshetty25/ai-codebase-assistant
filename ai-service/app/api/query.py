@@ -13,7 +13,7 @@ router = APIRouter()
 
 
 @router.post("/query", response_model=QueryResponse)
-async def query(request: QueryRequest):
+def query(request: QueryRequest):
     """
     Semantic search over a project's embedded codebase.
 
@@ -35,6 +35,9 @@ async def query(request: QueryRequest):
                     content=r["content"],
                     score=r["score"],
                     chunk_index=r["chunk_index"],
+                    start_line=r["start_line"],
+                    end_line=r["end_line"],
+                    language=r["language"],
                 )
                 for r in results
             ],
