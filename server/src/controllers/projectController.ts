@@ -1,27 +1,71 @@
 import { Request, Response } from "express";
-import { Project } from "../models";
+import { Types } from "mongoose";
+import { Project, ProjectFile, ChatMessage, ProjectFileInput } from "../models";
 import { ApiError, asyncHandler } from "../utils";
+import {
+  aiService,
+  cleanupExtraction,
+  detectLanguage,
+  getAccessibleProject,
+} from "../services";
+
+const countLines = (content: string) => (content ? content.split("\n").length : 0);
+
+/**
+ * Validate files sent as JSON and fill in defaults.
+ */
+function normalizeFiles(files: unknown): ProjectFileInput[] {
+  if (!Array.isArray(files)) {
+    throw ApiError.badRequest("files must be an array.");
+  }
+  return files.map((f: any, i: number) => {
+    if (!f || typeof f.path !== "string" || !f.path.trim() || typeof f.content !== "string") {
+      throw ApiError.badRequest(`File #${i + 1} needs a string "path" and "content".`);
+    }
+    const filePath = f.path.replace(/\\/g, "/").replace(/^\/+/, "");
+    const filename = filePath.split("/").pop() || filePath;
+    return {
+      filename,
+      path: filePath,
+      content: f.content,
+      language: typeof f.language === "string" ? f.language : detectLanguage(filename),
+      sizeBytes: Buffer.byteLength(f.content, "utf8"),
+    };
+  });
+}
+
+/**
+ * Recompute file and line totals from the ProjectFile collection.
+ */
+async function refreshTotals(projectId: Types.ObjectId) {
+  const files = await ProjectFile.find({ project: projectId }).select("content").lean();
+  return {
+    totalFiles: files.length,
+    totalLines: files.reduce((sum, f) => sum + countLines(f.content), 0),
+  };
+}
 
 // ─── Create Project ──────────────────────────────────────────
 export const createProject = asyncHandler(
   async (req: Request, res: Response): Promise<void> => {
     const { name, description, language, repoUrl, files } = req.body;
+    const fileInputs = files ? normalizeFiles(files) : [];
 
     const project = await Project.create({
       name,
       description,
       language,
       repoUrl,
-      files: files || [],
       owner: req.user!._id,
       metadata: {
-        totalFiles: files?.length || 0,
-        totalLines: files?.reduce(
-          (sum: number, f: any) => sum + (f.content?.split("\n").length || 0),
-          0
-        ) || 0,
+        totalFiles: fileInputs.length,
+        totalLines: fileInputs.reduce((sum, f) => sum + countLines(f.content), 0),
       },
     });
+
+    if (fileInputs.length) {
+      await ProjectFile.insertMany(fileInputs.map((f) => ({ ...f, project: project._id })));
+    }
 
     res.status(201).json({
       success: true,
@@ -34,23 +78,17 @@ export const createProject = asyncHandler(
 // ─── Get All Projects (owned by user) ────────────────────────
 export const getProjects = asyncHandler(
   async (req: Request, res: Response): Promise<void> => {
-    const page = parseInt(req.query.page as string) || 1;
-    const limit = parseInt(req.query.limit as string) || 10;
+    const page = Math.max(parseInt(req.query.page as string) || 1, 1);
+    const limit = Math.min(Math.max(parseInt(req.query.limit as string) || 10, 1), 100);
     const skip = (page - 1) * limit;
 
-    const filter: any = { owner: req.user!._id };
-
-    // Optional status filter
-    if (req.query.status) {
+    const filter: Record<string, unknown> = { owner: req.user!._id };
+    if (typeof req.query.status === "string") {
       filter.status = req.query.status;
     }
 
     const [projects, total] = await Promise.all([
-      Project.find(filter)
-        .select("-files.content") // Exclude file content from listings
-        .sort({ updatedAt: -1 })
-        .skip(skip)
-        .limit(limit),
+      Project.find(filter).select("-analysis").sort({ updatedAt: -1 }).skip(skip).limit(limit),
       Project.countDocuments(filter),
     ]);
 
@@ -58,33 +96,47 @@ export const getProjects = asyncHandler(
       success: true,
       data: {
         projects,
-        pagination: {
-          page,
-          limit,
-          total,
-          pages: Math.ceil(total / limit),
-        },
+        pagination: { page, limit, total, pages: Math.ceil(total / limit) },
       },
     });
   }
 );
 
-// ─── Get Single Project ──────────────────────────────────────
+// ─── Get Single Project (with file list, without contents) ───
 export const getProject = asyncHandler(
   async (req: Request, res: Response): Promise<void> => {
-    const project = await Project.findOne({
-      _id: req.params.id,
-      owner: req.user!._id,
-    });
+    const project = await getAccessibleProject(req.params.id, req.user!._id);
 
-    if (!project) {
-      throw ApiError.notFound("Project not found.");
-    }
+    const files = await ProjectFile.find({ project: project._id })
+      .select("filename path language sizeBytes -_id")
+      .sort({ path: 1 })
+      .lean();
 
     res.status(200).json({
       success: true,
-      data: { project },
+      data: { project: { ...project.toJSON(), files } },
     });
+  }
+);
+
+// ─── Get One File's Content ──────────────────────────────────
+// GET /api/projects/:id/file?path=src/index.ts
+export const getFileContent = asyncHandler(
+  async (req: Request, res: Response): Promise<void> => {
+    const project = await getAccessibleProject(req.params.id, req.user!._id);
+    const filePath = req.query.path;
+    if (typeof filePath !== "string" || !filePath) {
+      throw ApiError.badRequest("Query parameter 'path' is required.");
+    }
+
+    const file = await ProjectFile.findOne({ project: project._id, path: filePath })
+      .select("filename path content language sizeBytes -_id")
+      .lean();
+    if (!file) {
+      throw ApiError.notFound("File not found in this project.");
+    }
+
+    res.status(200).json({ success: true, data: { file } });
   }
 );
 
@@ -92,7 +144,7 @@ export const getProject = asyncHandler(
 export const updateProject = asyncHandler(
   async (req: Request, res: Response): Promise<void> => {
     const allowedUpdates = ["name", "description", "language", "repoUrl", "status"];
-    const updates: any = {};
+    const updates: Record<string, unknown> = {};
 
     for (const key of allowedUpdates) {
       if (req.body[key] !== undefined) {
@@ -119,16 +171,33 @@ export const updateProject = asyncHandler(
 );
 
 // ─── Delete Project ──────────────────────────────────────────
+// Removes the project and everything that belongs to it: files, chat,
+// extracted files on disk and the vector index in the AI service.
 export const deleteProject = asyncHandler(
   async (req: Request, res: Response): Promise<void> => {
-    const project = await Project.findOneAndDelete({
-      _id: req.params.id,
-      owner: req.user!._id,
+    const project = await getAccessibleProject(req.params.id, req.user!._id, {
+      withStoragePath: true,
     });
 
-    if (!project) {
-      throw ApiError.notFound("Project not found.");
+    await Promise.all([
+      ProjectFile.deleteMany({ project: project._id }),
+      ChatMessage.deleteMany({ project: project._id }),
+    ]);
+
+    if (project.storagePath) {
+      try {
+        cleanupExtraction(project.storagePath);
+      } catch (err) {
+        console.warn(`Could not remove ${project.storagePath}:`, err);
+      }
     }
+
+    // Best effort: the AI service may be down; an orphaned index is harmless
+    aiService.deleteEmbeddings(String(project._id)).catch((err) => {
+      console.warn(`Could not delete embeddings for ${project._id}:`, err.message);
+    });
+
+    await project.deleteOne();
 
     res.status(200).json({
       success: true,
@@ -137,42 +206,36 @@ export const deleteProject = asyncHandler(
   }
 );
 
-// ─── Upload Files to Project ─────────────────────────────────
+// ─── Add / Replace Files (JSON) ──────────────────────────────
+// Files with a path that already exists are replaced.
 export const uploadFiles = asyncHandler(
   async (req: Request, res: Response): Promise<void> => {
-    const { files } = req.body;
-
-    if (!files || !Array.isArray(files) || files.length === 0) {
+    const fileInputs = normalizeFiles(req.body.files);
+    if (fileInputs.length === 0) {
       throw ApiError.badRequest("Please provide an array of files.");
     }
 
-    const project = await Project.findOne({
-      _id: req.params.id,
-      owner: req.user!._id,
-    });
+    const project = await getAccessibleProject(req.params.id, req.user!._id);
 
-    if (!project) {
-      throw ApiError.notFound("Project not found.");
-    }
-
-    // Append files
-    project.files.push(...files);
-
-    // Recalculate metadata
-    project.metadata.totalFiles = project.files.length;
-    project.metadata.totalLines = project.files.reduce(
-      (sum, f) => sum + (f.content?.split("\n").length || 0),
-      0
+    await ProjectFile.bulkWrite(
+      fileInputs.map((f) => ({
+        updateOne: {
+          filter: { project: project._id, path: f.path },
+          update: { $set: { ...f, project: project._id } },
+          upsert: true,
+        },
+      }))
     );
 
+    Object.assign(project.metadata, await refreshTotals(project._id));
+    // The index no longer matches the files
+    project.metadata.embeddedAt = undefined;
     await project.save();
 
     res.status(200).json({
       success: true,
-      message: `${files.length} file(s) added to project.`,
-      data: {
-        metadata: project.metadata,
-      },
+      message: `${fileInputs.length} file(s) added to project.`,
+      data: { metadata: project.metadata },
     });
   }
 );
