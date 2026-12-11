@@ -1,43 +1,65 @@
-import axios from "axios";
+import axios, { AxiosInstance } from "axios";
 import { env } from "../config";
 
-interface AnalyzeRequest {
-  files: Array<{
-    filename: string;
-    path: string;
-    content: string;
-    language: string;
-  }>;
-  projectName: string;
+// These types mirror the Python service's pydantic models
+// (ai-service/app/models/schemas.py). Response fields are snake_case there.
+
+export interface AIFile {
+  filename?: string;
+  path: string;
+  content: string;
+  language: string;
 }
 
-interface AnalyzeResponse {
+export interface LanguageBreakdown {
+  language: string;
+  file_count: number;
+  line_count: number;
+  percentage: number;
+}
+
+export interface AnalyzeResponse {
   summary: string;
   languages: Record<string, number>;
-  totalFiles: number;
-  totalLines: number;
+  language_breakdown: LanguageBreakdown[];
+  total_files: number;
+  total_lines: number;
   structure: string[];
+  avg_file_size_lines: number;
 }
 
-interface EmbedRequest {
+export interface EmbedResponse {
+  chunksProcessed: number;
   projectId: string;
-  files: Array<{
-    path: string;
-    content: string;
-    language: string;
-  }>;
+  message: string;
 }
 
-interface QueryRequest {
-  projectId: string;
-  query: string;
-  topK?: number;
-}
-
-interface QueryResult {
+export interface QueryResult {
   path: string;
   content: string;
   score: number;
+  chunk_index: number;
+  start_line: number;
+  end_line: number;
+  language: string;
+}
+
+export interface AskHistoryTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface AskSource {
+  path: string;
+  start_line: number;
+  end_line: number;
+  score: number;
+}
+
+export interface AskResponse {
+  answer: string;
+  sources: AskSource[];
+  model: string;
 }
 
 /**
@@ -45,57 +67,85 @@ interface QueryResult {
  * This is the bridge between Node.js and the AI engine.
  */
 export class AIServiceClient {
-  private baseUrl: string;
+  private http: AxiosInstance;
 
   constructor() {
-    this.baseUrl = env.AI_SERVICE_URL;
+    this.http = axios.create({
+      baseURL: env.AI_SERVICE_URL,
+      // Shared secret checked by the AI service when AI_SERVICE_TOKEN is set
+      headers: env.AI_SERVICE_TOKEN ? { "X-Internal-Token": env.AI_SERVICE_TOKEN } : {},
+    });
   }
 
-  /**
-   * Health check on the AI service.
-   */
   async isHealthy(): Promise<boolean> {
     try {
-      const res = await axios.get(`${this.baseUrl}/health`, { timeout: 5000 });
+      const res = await this.http.get("/health", { timeout: 5000 });
       return res.status === 200;
     } catch {
       return false;
     }
   }
 
-  /**
-   * Send codebase files for analysis.
-   */
-  async analyze(data: AnalyzeRequest): Promise<AnalyzeResponse> {
-    const res = await axios.post(`${this.baseUrl}/analyze`, data, {
-      timeout: 60000,
-      headers: { "Content-Type": "application/json" },
+  async analyze(data: { files: AIFile[]; projectName: string }): Promise<AnalyzeResponse> {
+    const res = await this.http.post("/analyze", data, { timeout: 60000 });
+    return res.data;
+  }
+
+  async embed(data: { projectId: string; files: AIFile[] }): Promise<EmbedResponse> {
+    const res = await this.http.post("/embed", data, {
+      timeout: 600000,
+      maxBodyLength: Infinity,
+      maxContentLength: Infinity,
     });
     return res.data;
   }
 
-  /**
-   * Send files for embedding generation and storage.
-   */
-  async embed(data: EmbedRequest): Promise<{ chunksProcessed: number }> {
-    const res = await axios.post(`${this.baseUrl}/embed`, data, {
-      timeout: 120000,
-      headers: { "Content-Type": "application/json" },
-    });
-    return res.data;
-  }
-
-  /**
-   * Semantic search across embedded codebase.
-   */
-  async query(data: QueryRequest): Promise<QueryResult[]> {
-    const res = await axios.post(`${this.baseUrl}/query`, data, {
-      timeout: 30000,
-      headers: { "Content-Type": "application/json" },
-    });
+  async query(data: { projectId: string; query: string; topK?: number }): Promise<QueryResult[]> {
+    const res = await this.http.post("/query", data, { timeout: 30000 });
     return res.data.results;
+  }
+
+  /**
+   * Ask Claude a question about the project (retrieval-augmented).
+   */
+  async ask(data: {
+    projectId: string;
+    projectName: string;
+    question: string;
+    history?: AskHistoryTurn[];
+    topK?: number;
+  }): Promise<AskResponse> {
+    const res = await this.http.post("/ask", data, { timeout: 300000 });
+    return res.data;
+  }
+
+  /**
+   * Remove a project's vector index. Missing indexes are not an error.
+   */
+  async deleteEmbeddings(projectId: string): Promise<void> {
+    await this.http.delete(`/embed/${encodeURIComponent(projectId)}`, {
+      timeout: 10000,
+    });
   }
 }
 
 // Singleton instance
 export const aiService = new AIServiceClient();
+
+/**
+ * Turn an axios error from the AI service into a readable message.
+ */
+export function describeAIError(error: any): { status: number; message: string } {
+  if (error?.code === "ECONNREFUSED") {
+    return { status: 503, message: "Cannot connect to the AI service. Make sure it is running." };
+  }
+  if (error?.code === "ECONNABORTED" || /timeout/i.test(error?.message ?? "")) {
+    return { status: 504, message: "The AI service timed out. Try a smaller codebase or try again." };
+  }
+  const status = error?.response?.status;
+  const detail = error?.response?.data?.detail;
+  if (status && detail) {
+    return { status: status >= 500 ? 502 : status, message: String(detail) };
+  }
+  return { status: 500, message: error?.message || "AI service request failed." };
+}
