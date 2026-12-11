@@ -1,0 +1,133 @@
+// Shapes of the data the server sends. Keep in sync with server/src/models
+// and ai-service/app/models/schemas.py.
+
+export interface FileEntry {
+  filename: string;
+  path: string;
+  language: string;
+  sizeBytes: number;
+}
+
+export interface FileWithContent extends FileEntry {
+  content: string;
+}
+
+export interface LanguageBreakdown {
+  language: string;
+  file_count: number;
+  line_count: number;
+  percentage: number;
+}
+
+export interface Analysis {
+  summary: string;
+  languages: Record<string, number>;
+  language_breakdown: LanguageBreakdown[];
+  total_files: number;
+  total_lines: number;
+  structure: string[];
+  avg_file_size_lines: number;
+}
+
+export interface Project {
+  _id: string;
+  name: string;
+  description: string;
+  language: string;
+  status: string;
+  files: FileEntry[];
+  metadata: {
+    totalFiles: number;
+    totalLines: number;
+    lastAnalyzed?: string;
+    embeddedAt?: string;
+    embeddedChunks?: number;
+  };
+  analysis?: Analysis;
+  uploadedZip?: string;
+  createdAt: string;
+}
+
+export interface SearchResult {
+  path: string;
+  content: string;
+  score: number;
+  chunk_index: number;
+  start_line: number;
+  end_line: number;
+  language: string;
+}
+
+export interface AskSource {
+  path: string;
+  start_line: number;
+  end_line: number;
+  score: number;
+}
+
+export interface AskResponse {
+  answer: string;
+  sources: AskSource[];
+  model: string;
+}
+
+export interface CppIssue {
+  type: string;
+  message: string;
+  file: string;
+  line: number;
+  severity: 'info' | 'warning' | 'error' | string;
+  suggestion: string;
+}
+
+export interface CppMetric {
+  filename: string;
+  totalLines: number;
+  codeLines: number;
+  commentLines: number;
+  blankLines: number;
+  functionCount: number;
+  avgFunctionLength: number;
+  maxComplexity: number;
+}
+
+export interface CppAnalysis {
+  issues: CppIssue[];
+  metrics: CppMetric[];
+  summary: { totalFiles: number; totalIssues: number };
+}
+
+export interface ChatSource {
+  path: string;
+  startLine: number;
+  endLine: number;
+  score?: number;
+}
+
+export interface ChatMessage {
+  _id?: string;
+  sender: string;
+  senderName: string;
+  content: string;
+  type: 'user' | 'ai' | 'system';
+  metadata?: {
+    codeSnippet?: string;
+    language?: string;
+    filePath?: string;
+    sources?: ChatSource[];
+  };
+  createdAt: string;
+}
+
+/** A location in the code to open, e.g. from an AI citation. */
+export interface CodeLocation {
+  path: string;
+  startLine?: number;
+  endLine?: number;
+}
+
+/** Pull the error message out of an axios error. */
+export function errorMessage(err: unknown, fallback: string): string {
+  const e = err as { response?: { data?: { message?: string } }; message?: string };
+  return e?.response?.data?.message || fallback;
+}
