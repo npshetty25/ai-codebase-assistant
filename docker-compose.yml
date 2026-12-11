@@ -1,0 +1,59 @@
+# Runs the whole stack: MongoDB, the Python AI service, the Node server
+# (with the C++ analyzer built in) and the React client.
+#
+#   cp .env.example .env      # then fill in ANTHROPIC_API_KEY, JWT_SECRET, AI_SERVICE_TOKEN
+#   docker compose up --build
+#
+# Open http://localhost:5173
+
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+
+  ai-service:
+    build: ./ai-service
+    restart: unless-stopped
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?Set ANTHROPIC_API_KEY in .env}
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?Set AI_SERVICE_TOKEN in .env}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-opus-5-5}
+      CLAUDE_EFFORT: ${CLAUDE_EFFORT:-medium}
+    volumes:
+      - ai-data:/data # FAISS indexes + downloaded embedding model
+    # Not published: only the server talks to it, over the compose network
+
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    depends_on: [mongo, ai-service]
+    environment:
+      PORT: 5000
+      MONGO_URI: mongodb://mongo:27017/ai-codebase-assistant
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      AI_SERVICE_URL: http://ai-service:8000
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN}
+      CLIENT_URL: ${CLIENT_URL:-http://localhost:5173}
+    volumes:
+      - uploads:/data/uploads
+    ports:
+      - "5000:5000"
+
+  client:
+    build:
+      context: ./client
+      args:
+        VITE_SERVER_URL: ${PUBLIC_SERVER_URL:-http://localhost:5000}
+    restart: unless-stopped
+    depends_on: [server]
+    ports:
+      - "5173:80"
+
+volumes:
+  mongo-data:
+  ai-data:
+  uploads:
