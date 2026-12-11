@@ -13,11 +13,11 @@ Upload a codebase as a `.zip`, browse it, search it in plain English, and ask Cl
 
 - **📦 Upload**: `.zip` up to 50 MB. Skips `node_modules`, build output and `.env` files, and refuses unsafe archive paths.
 - **📁 Browse**: folder tree with filter, syntax-highlighted viewer with line numbers, deep links to `?file=…&lines=…`.
-- **🤖 Ask AI**: retrieval-augmented Q&A with Claude. Answers cite `path:start-end`; click a citation to jump to the code.
+- **🤖 Ask AI**: retrieval-augmented Q&A with Claude. Answers stream in as they're written, cite `path:start-end`, and each citation opens the code.
 - **🔍 Semantic search**: natural-language search over code using sentence-transformers and FAISS.
 - **📊 Analysis**: language breakdown and size metrics, saved with the project.
 - **🧪 Code quality**: a native C++ analyzer flags unused variables, long functions and complex files.
-- **💬 Team chat**: real-time Socket.io rooms per project. Tick **Ask AI**, or start a message with `@ai`, and Claude answers for everyone.
+- **💬 Team chat**: real-time Socket.io rooms per project. Tick **Ask AI**, or start a message with `@ai`, and Claude's answer streams into the room for everyone.
 - **🔐 Auth**: JWT and bcrypt, every project route checks ownership, login is rate-limited.
 
 ## 🏗 Architecture
@@ -34,6 +34,8 @@ Upload a codebase as a `.zip`, browse it, search it in plain English, and ask Cl
 ```
 
 **How Ask AI works:** the question is embedded and the 8 most similar code chunks (40-line windows) are pulled from the project's FAISS index. Those chunks and the recent conversation go to Claude (`claude-opus-5-5` by default), which answers with citations.
+
+**How streaming works:** the ai-service streams Claude's text as newline-delimited JSON (`POST /ask/stream`). The Node server relays it to the Ask tab as Server-Sent Events and to the chat room as Socket.io events. Every stream starts with the sources, then sends text pieces, and ends with `done`, whose `answer` is final. On a refusal that answer replaces the partial text. If the browser goes away, the server cancels the request to Claude.
 
 ## 🚀 Quick start with Docker
 
@@ -107,11 +109,16 @@ All routes are under `/api` and need `Authorization: Bearer <jwt>` except regist
 | `POST` | `/ask/:id/analyze` | Language and size summary |
 | `POST` | `/ask/:id/embed` | Build the search index |
 | `POST` | `/ask/:id/query` | Semantic search `{ query, topK }` |
-| `POST` | `/ask/:id/question` | Ask Claude `{ question, history? }` |
+| `POST` | `/ask/:id/question` | Ask Claude `{ question, history? }`, whole answer at once |
+| `POST` | `/ask/:id/question/stream` | Same body; Server-Sent Events, see below |
 | `POST` | `/ask/:id/cpp-analyze` | Run the C++ analyzer |
 | `GET` / `POST` | `/chat/:id/history`, `/chat/:id/message` | Chat over REST |
 
-**Socket.io events:** client sends `chat:join`, `chat:leave`, `chat:message`, `chat:typing`, `chat:stop-typing`. Server sends `chat:message`, `chat:room-info`, `chat:user-joined`, `chat:user-left`, `chat:typing`, `chat:stop-typing`, `chat:ai-thinking`, `chat:ai-error`, `chat:error`.
+**Streamed answers** (`/ask/:id/question/stream`): each SSE message is `data: <JSON>`, one of
+`{type:"sources", sources}`, `{type:"delta", text}` (many), `{type:"done", answer, model, stop_reason}` or `{type:"error", status, message}`.
+Problems found before streaming starts (no access, not indexed, AI service down) come back as normal JSON errors.
+
+**Socket.io events:** client sends `chat:join`, `chat:leave`, `chat:message`, `chat:typing`, `chat:stop-typing`. Server sends `chat:message`, `chat:room-info`, `chat:user-joined`, `chat:user-left`, `chat:typing`, `chat:stop-typing`, `chat:ai-thinking`, `chat:ai-error`, `chat:error`, plus, for `@ai` answers, `chat:ai-start` `{streamId, sources}` and `chat:ai-delta` `{streamId, text}`. The saved AI message then arrives as `chat:message` with the same `streamId` and replaces the streamed text.
 
 ## ⚙️ Configuration
 
