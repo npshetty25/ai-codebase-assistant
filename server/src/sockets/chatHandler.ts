@@ -1,9 +1,10 @@
 import { Server as SocketIOServer, Socket } from "socket.io";
 import { Types } from "mongoose";
-import { ChatMessage, User } from "../models";
+import { ChatMessage, ChatSource, User } from "../models";
 import { verifyToken, ApiError } from "../utils";
-import { getAccessibleProject, askProjectQuestion, AskHistoryTurn } from "../services";
+import { getAccessibleProject, streamProjectQuestion, AskHistoryTurn } from "../services";
 import { sanitizeMetadata } from "../controllers/chatController";
+import { batchDeltas } from "./batchDeltas";
 
 interface SocketUser {
   id: string;
@@ -172,39 +173,62 @@ export function registerChatHandlers(io: SocketIOServer): void {
 
         if (!AI_PREFIX.test(content)) return;
 
-        // ── Ask Claude and post its answer to the room ────
+        // ── Ask Claude and stream its answer to the room ──
+        // chat:ai-start  { projectId, streamId, sources }
+        // chat:ai-delta  { projectId, streamId, text }      (batched)
+        // chat:message   { ...saved AI message, streamId }  replaces the stream
+        // chat:ai-error  { projectId, streamId, message }
+        const streamId = new Types.ObjectId().toString();
+        const sendDeltas = batchDeltas((text) =>
+          io.to(room).emit("chat:ai-delta", { projectId, streamId, text })
+        );
+        let sources: ChatSource[] = [];
+
         io.to(room).emit("chat:ai-thinking", { projectId, thinking: true });
         try {
           const project = await getAccessibleProject(projectId, user.id);
           const history = await loadHistory(project._id, userMessage._id);
-          const result = await askProjectQuestion(
+          const events = await streamProjectQuestion(
             project,
             content.replace(AI_PREFIX, ""),
             history
           );
 
-          const aiMessage = await ChatMessage.create({
-            project: project._id,
-            sender: user.id, // the user who asked
-            senderName: "AI Assistant",
-            content: result.answer,
-            type: "ai",
-            metadata: {
-              sources: result.sources.map((s) => ({
+          for await (const event of events) {
+            if (event.type === "sources") {
+              sources = event.sources.map((s) => ({
                 path: s.path,
                 startLine: s.start_line,
                 endLine: s.end_line,
                 score: s.score,
-              })),
-            },
-          });
-          io.to(room).emit("chat:message", aiMessage.toJSON());
+              }));
+              io.to(room).emit("chat:ai-start", { projectId, streamId, sources });
+            } else if (event.type === "delta") {
+              sendDeltas.push(event.text);
+            } else if (event.type === "done") {
+              sendDeltas.flush();
+              const aiMessage = await ChatMessage.create({
+                project: project._id,
+                sender: user.id, // the user who asked
+                senderName: "AI Assistant",
+                content: event.answer,
+                type: "ai",
+                metadata: { sources },
+              });
+              io.to(room).emit("chat:message", { ...aiMessage.toJSON(), streamId });
+            } else if (event.type === "error") {
+              sendDeltas.flush();
+              io.to(room).emit("chat:ai-error", { projectId, streamId, message: event.message });
+            }
+          }
         } catch (error) {
+          sendDeltas.flush();
           const message =
             error instanceof ApiError ? error.message : "The AI assistant could not answer.";
           console.error("AI chat answer failed:", error);
-          io.to(room).emit("chat:ai-error", { message });
+          io.to(room).emit("chat:ai-error", { projectId, streamId, message });
         } finally {
+          sendDeltas.flush();
           io.to(room).emit("chat:ai-thinking", { projectId, thinking: false });
         }
       }

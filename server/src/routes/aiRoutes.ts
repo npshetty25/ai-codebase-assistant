@@ -7,6 +7,7 @@ import {
   askEmbed,
   askQuery,
   askQuestion,
+  askQuestionStream,
   runCppAnalysis,
 } from "../controllers/aiController";
 
@@ -32,6 +33,9 @@ router.post("/:projectId/query", askQuery);
 
 /** POST /api/ask/:projectId/question     Ask Claude about the code (RAG) */
 router.post("/:projectId/question", askLimiter, askQuestion);
+
+/** POST /api/ask/:projectId/question/stream  Same, streamed as Server-Sent Events */
+router.post("/:projectId/question/stream", askLimiter, askQuestionStream);
 
 /** POST /api/ask/:projectId/cpp-analyze  Run the native static analyzer */
 router.post("/:projectId/cpp-analyze", runCppAnalysis);

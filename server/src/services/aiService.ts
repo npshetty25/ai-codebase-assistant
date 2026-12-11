@@ -63,6 +63,52 @@ export interface AskResponse {
 }
 
 /**
+ * Events of POST /ask/stream (newline-delimited JSON).
+ * `done.answer` is final: on a refusal it replaces the streamed text.
+ */
+export type AskStreamEvent =
+  | { type: "sources"; sources: AskSource[] }
+  | { type: "delta"; text: string }
+  | { type: "done"; answer: string; model: string; stop_reason: string | null }
+  | { type: "error"; status: number; message: string };
+
+export interface AskRequestBody {
+  projectId: string;
+  projectName: string;
+  question: string;
+  history?: AskHistoryTurn[];
+  topK?: number;
+}
+
+/**
+ * Split a byte stream of newline-delimited JSON into parsed objects.
+ * Lines may arrive split across chunks; blank lines are ignored.
+ */
+export async function* parseNdjson<T = unknown>(
+  chunks: AsyncIterable<Buffer | string>
+): AsyncGenerator<T> {
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for await (const chunk of chunks) {
+    buffer += typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
+    let newline: number;
+    while ((newline = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, newline).trim();
+      buffer = buffer.slice(newline + 1);
+      if (line) yield JSON.parse(line) as T;
+    }
+  }
+  buffer += decoder.decode();
+  if (buffer.trim()) yield JSON.parse(buffer) as T;
+}
+
+async function readAll(stream: AsyncIterable<Buffer | string>): Promise<string> {
+  let text = "";
+  for await (const chunk of stream) text += chunk.toString();
+  return text;
+}
+
+/**
  * Wrapper around the Python FastAPI AI service.
  * This is the bridge between Node.js and the AI engine.
  */
@@ -108,15 +154,44 @@ export class AIServiceClient {
   /**
    * Ask Claude a question about the project (retrieval-augmented).
    */
-  async ask(data: {
-    projectId: string;
-    projectName: string;
-    question: string;
-    history?: AskHistoryTurn[];
-    topK?: number;
-  }): Promise<AskResponse> {
+  async ask(data: AskRequestBody): Promise<AskResponse> {
     const res = await this.http.post("/ask", data, { timeout: 300000 });
     return res.data;
+  }
+
+  /**
+   * Ask Claude and receive the answer as it is written.
+   *
+   * Resolves once the AI service has accepted the request; errors before
+   * that (no index, bad request, service down) are thrown like axios errors,
+   * so describeAIError works on them. Later failures arrive as `error` events.
+   */
+  async askStream(
+    data: AskRequestBody,
+    signal?: AbortSignal
+  ): Promise<AsyncGenerator<AskStreamEvent>> {
+    const res = await this.http.post("/ask/stream", data, {
+      responseType: "stream",
+      // Idle timeout: Claude may think for a while before the first token
+      timeout: 300000,
+      signal,
+      validateStatus: () => true,
+    });
+
+    if (res.status !== 200) {
+      const body = await readAll(res.data);
+      let detail: unknown = body;
+      try {
+        detail = JSON.parse(body).detail ?? body;
+      } catch {
+        // not JSON: keep the raw text
+      }
+      throw Object.assign(new Error(`AI service responded ${res.status}`), {
+        response: { status: res.status, data: { detail } },
+      });
+    }
+
+    return parseNdjson<AskStreamEvent>(res.data);
   }
 
   /**

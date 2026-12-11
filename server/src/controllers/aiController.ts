@@ -8,6 +8,7 @@ import {
   describeAIError,
   getAccessibleProject,
   askProjectQuestion,
+  streamProjectQuestion,
   AskHistoryTurn,
 } from "../services";
 
@@ -117,22 +118,64 @@ export const askQuery = asyncHandler(
 
 // ─── Ask Claude (RAG answer) ─────────────────────────────────
 // Body: { question: string, history?: [{ role: "user"|"assistant", content }] }
+
+/** Keep the last 10 well-formed turns, with only the fields Claude needs. */
+function parseHistory(raw: unknown): AskHistoryTurn[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (t: any) =>
+        t && (t.role === "user" || t.role === "assistant") && typeof t.content === "string"
+    )
+    .slice(-10)
+    .map((t: any) => ({ role: t.role, content: t.content }));
+}
+
 export const askQuestion = asyncHandler(
   async (req: Request, res: Response): Promise<void> => {
     const project = await getAccessibleProject(req.params.projectId, req.user!._id);
-
-    const history: AskHistoryTurn[] = Array.isArray(req.body.history)
-      ? req.body.history
-          .filter(
-            (t: any) =>
-              t && (t.role === "user" || t.role === "assistant") && typeof t.content === "string"
-          )
-          .slice(-10)
-      : [];
+    const history = parseHistory(req.body.history);
 
     const result = await askProjectQuestion(project, String(req.body.question ?? ""), history);
 
     res.status(200).json({ success: true, data: result });
+  }
+);
+
+// Same as askQuestion, but streams the answer as Server-Sent Events:
+// each event is `data: <AskStreamEvent JSON>`. Errors before the stream
+// starts (no access, not indexed, AI service down) are normal JSON errors.
+export const askQuestionStream = asyncHandler(
+  async (req: Request, res: Response): Promise<void> => {
+    const project = await getAccessibleProject(req.params.projectId, req.user!._id);
+    const history = parseHistory(req.body.history);
+
+    // Stop asking Claude if the browser goes away
+    const abort = new AbortController();
+    res.on("close", () => {
+      if (!res.writableEnded) abort.abort();
+    });
+
+    const events = await streamProjectQuestion(
+      project,
+      String(req.body.question ?? ""),
+      history,
+      abort.signal
+    );
+
+    res.status(200).set({
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no", // tell nginx not to buffer
+    });
+    res.flushHeaders();
+
+    for await (const event of events) {
+      if (abort.signal.aborted) break;
+      res.write(`data: ${JSON.stringify(event)}\n\n`);
+    }
+    res.end();
   }
 );
 

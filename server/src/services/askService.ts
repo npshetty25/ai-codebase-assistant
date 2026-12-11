@@ -1,20 +1,19 @@
 import { IProject } from "../models";
 import { ApiError } from "../utils";
-import { aiService, describeAIError, AskHistoryTurn, AskResponse } from "./aiService";
+import {
+  aiService,
+  describeAIError,
+  AskHistoryTurn,
+  AskResponse,
+  AskStreamEvent,
+} from "./aiService";
 
 const MAX_QUESTION_CHARS = 4000;
 
 /**
- * Ask Claude a question about a project's code.
- * Shared by the REST endpoint and the chat socket.
- *
- * Throws ApiError with a user-facing message on any failure.
+ * Check a question can be asked about this project. Returns the trimmed question.
  */
-export async function askProjectQuestion(
-  project: IProject,
-  question: string,
-  history: AskHistoryTurn[] = []
-): Promise<AskResponse> {
+function validateQuestion(project: IProject, question: string): string {
   const q = question.trim();
   if (!q) {
     throw ApiError.badRequest("Please type a question.");
@@ -27,7 +26,25 @@ export async function askProjectQuestion(
       "This project isn't indexed yet. Open the Search tab and click \"Generate Embeddings\" first."
     );
   }
+  return q;
+}
 
+function toApiError(error: unknown): ApiError {
+  const { status, message } = describeAIError(error);
+  return new ApiError(status, message, status < 500);
+}
+
+/**
+ * Ask Claude a question about a project's code and wait for the whole answer.
+ *
+ * Throws ApiError with a user-facing message on any failure.
+ */
+export async function askProjectQuestion(
+  project: IProject,
+  question: string,
+  history: AskHistoryTurn[] = []
+): Promise<AskResponse> {
+  const q = validateQuestion(project, question);
   try {
     return await aiService.ask({
       projectId: String(project._id),
@@ -37,7 +54,57 @@ export async function askProjectQuestion(
       topK: 8,
     });
   } catch (error) {
-    const { status, message } = describeAIError(error);
-    throw new ApiError(status, message, status < 500);
+    throw toApiError(error);
   }
+}
+
+/**
+ * Ask Claude a question and receive the answer as it is written.
+ * Shared by the streaming REST endpoint (SSE) and the chat socket.
+ *
+ * Throws ApiError if the question can't be asked at all (before anything is
+ * streamed). After that, failures are delivered as a final `error` event, so
+ * consumers only need to handle events. Aborting `signal` ends the stream quietly.
+ */
+export async function streamProjectQuestion(
+  project: IProject,
+  question: string,
+  history: AskHistoryTurn[] = [],
+  signal?: AbortSignal
+): Promise<AsyncGenerator<AskStreamEvent>> {
+  const q = validateQuestion(project, question);
+
+  let upstream: AsyncGenerator<AskStreamEvent>;
+  try {
+    upstream = await aiService.askStream(
+      {
+        projectId: String(project._id),
+        projectName: project.name,
+        question: q,
+        history,
+        topK: 8,
+      },
+      signal
+    );
+  } catch (error) {
+    throw toApiError(error);
+  }
+
+  return (async function* (): AsyncGenerator<AskStreamEvent> {
+    try {
+      for await (const event of upstream) {
+        yield event;
+        if (event.type === "done" || event.type === "error") return;
+      }
+    } catch (error) {
+      if (signal?.aborted) return;
+      console.error("AI answer stream failed:", error);
+      const { status, message } = describeAIError(error);
+      yield { type: "error", status, message };
+      return;
+    }
+    if (!signal?.aborted) {
+      yield { type: "error", status: 502, message: "The AI service stopped before finishing the answer." };
+    }
+  })();
 }
