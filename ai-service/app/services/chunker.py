@@ -39,7 +39,7 @@ def chunk_code(
     lines = content.split("\n")
     total_lines = len(lines)
 
-    if total_lines == 0:
+    if total_lines == 0 or not content.strip():
         return []
 
     # If the file is smaller than chunk_size, return it as one chunk
@@ -64,6 +64,12 @@ def chunk_code(
         chunk_lines = lines[start:end]
         chunk_content = "\n".join(chunk_lines)
 
+        if not chunk_content.strip():
+            start += cs - co
+            if cs - co <= 0:
+                break
+            continue
+
         chunks.append(
             CodeChunk(
                 content=chunk_content,
@@ -76,6 +82,12 @@ def chunk_code(
         )
 
         chunk_index += 1
+
+        # Last chunk reached the end of the file: stop, otherwise the next
+        # window would only repeat lines already covered
+        if end >= total_lines:
+            break
+
         start += cs - co  # Move forward with overlap
 
         # Prevent infinite loop if overlap >= chunk_size
