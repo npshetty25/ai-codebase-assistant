@@ -1,14 +1,69 @@
 import { Server as SocketIOServer, Socket } from "socket.io";
-import { ChatMessage } from "../models";
-import { verifyToken } from "../utils";
-import { User } from "../models";
+import { Types } from "mongoose";
+import { ChatMessage, User } from "../models";
+import { verifyToken, ApiError } from "../utils";
+import { getAccessibleProject, askProjectQuestion, AskHistoryTurn } from "../services";
+import { sanitizeMetadata } from "../controllers/chatController";
 
-// Track active users in each room
-const activeRooms = new Map<string, Set<string>>();
+interface SocketUser {
+  id: string;
+  name: string;
+  email: string;
+}
+
+// Messages starting with this prefix are also sent to Claude
+const AI_PREFIX = /^@ai\b\s*/i;
+
+// Active users per room: room -> userId -> { open sockets, display name }
+const activeRooms = new Map<string, Map<string, { sockets: number; name: string }>>();
+
+const roomName = (projectId: string) => `project:${projectId}`;
+
+function addToRoom(room: string, user: SocketUser) {
+  if (!activeRooms.has(room)) activeRooms.set(room, new Map());
+  const users = activeRooms.get(room)!;
+  const entry = users.get(user.id);
+  users.set(user.id, { sockets: (entry?.sockets ?? 0) + 1, name: user.name });
+}
+
+/** Returns true if this was the user's last socket in the room. */
+function removeFromRoom(room: string, userId: string): boolean {
+  const users = activeRooms.get(room);
+  const entry = users?.get(userId);
+  if (!users || !entry) return false;
+  if (entry.sockets > 1) {
+    entry.sockets -= 1;
+    return false;
+  }
+  users.delete(userId);
+  if (users.size === 0) activeRooms.delete(room);
+  return true;
+}
+
+const activeUsers = (room: string) =>
+  Array.from(activeRooms.get(room)?.entries() ?? []).map(([id, u]) => ({ id, name: u.name }));
+
+/**
+ * Last few user/AI messages of a room, as Claude conversation turns.
+ */
+async function loadHistory(projectId: Types.ObjectId, excludeId: Types.ObjectId): Promise<AskHistoryTurn[]> {
+  const recent = await ChatMessage.find({
+    project: projectId,
+    type: { $in: ["user", "ai"] },
+    _id: { $ne: excludeId },
+  })
+    .sort({ createdAt: -1 })
+    .limit(8)
+    .lean();
+
+  return recent.reverse().map((m) => ({
+    role: m.type === "ai" ? "assistant" : "user",
+    content: m.type === "ai" ? m.content : m.content.replace(AI_PREFIX, ""),
+  }));
+}
 
 /**
  * Register all chat-related Socket.io events.
- * Designed for scalability — each feature area gets its own handler file.
  */
 export function registerChatHandlers(io: SocketIOServer): void {
   // ─── Authentication Middleware ───────────────────────────
@@ -25,12 +80,11 @@ export function registerChatHandlers(io: SocketIOServer): void {
         return next(new Error("User not found."));
       }
 
-      // Attach user to socket data
-      (socket as any).user = {
+      socket.data.user = {
         id: user._id.toString(),
         name: user.name,
         email: user.email,
-      };
+      } satisfies SocketUser;
 
       next();
     } catch {
@@ -40,135 +94,138 @@ export function registerChatHandlers(io: SocketIOServer): void {
 
   // ─── Connection Handler ─────────────────────────────────
   io.on("connection", (socket: Socket) => {
-    const user = (socket as any).user;
-    console.log(`🔌 ${user.name} connected [${socket.id}]`);
+    const user = socket.data.user as SocketUser;
+    // Projects this socket has been allowed to join
+    const joined = new Set<string>();
+
+    const fail = (message: string) => socket.emit("chat:error", { message });
 
     // ── Join a project chat room ──────────────────────────
-    socket.on("chat:join", (projectId: string) => {
-      const room = `project:${projectId}`;
-      socket.join(room);
+    socket.on("chat:join", async (projectId: unknown) => {
+      try {
+        const project = await getAccessibleProject(projectId, user.id);
+        const id = String(project._id);
+        const room = roomName(id);
+        if (joined.has(id)) return;
 
-      // Track active user in room
-      if (!activeRooms.has(room)) {
-        activeRooms.set(room, new Set());
+        joined.add(id);
+        socket.join(room);
+        addToRoom(room, user);
+
+        socket.to(room).emit("chat:user-joined", {
+          userId: user.id,
+          userName: user.name,
+          activeUsers: activeUsers(room),
+        });
+        socket.emit("chat:room-info", { projectId: id, activeUsers: activeUsers(room) });
+      } catch {
+        fail("You don't have access to this project.");
       }
-      activeRooms.get(room)!.add(user.id);
-
-      // Notify room
-      socket.to(room).emit("chat:user-joined", {
-        userId: user.id,
-        userName: user.name,
-        activeUsers: Array.from(activeRooms.get(room)!),
-      });
-
-      // Send active users list to the joining user
-      socket.emit("chat:room-info", {
-        projectId,
-        activeUsers: Array.from(activeRooms.get(room)!),
-      });
-
-      console.log(`📂 ${user.name} joined ${room}`);
     });
 
     // ── Leave a project chat room ─────────────────────────
-    socket.on("chat:leave", (projectId: string) => {
-      const room = `project:${projectId}`;
+    const leave = (projectId: string) => {
+      if (!joined.has(projectId)) return;
+      joined.delete(projectId);
+      const room = roomName(projectId);
       socket.leave(room);
-
-      if (activeRooms.has(room)) {
-        activeRooms.get(room)!.delete(user.id);
-        if (activeRooms.get(room)!.size === 0) {
-          activeRooms.delete(room);
-        }
+      if (removeFromRoom(room, user.id)) {
+        socket.to(room).emit("chat:user-left", {
+          userId: user.id,
+          userName: user.name,
+          activeUsers: activeUsers(room),
+        });
       }
+    };
 
-      socket.to(room).emit("chat:user-left", {
-        userId: user.id,
-        userName: user.name,
-      });
-
-      console.log(`👋 ${user.name} left ${room}`);
+    socket.on("chat:leave", (projectId: unknown) => {
+      if (typeof projectId === "string") leave(projectId);
     });
 
     // ── Send a message ────────────────────────────────────
     socket.on(
       "chat:message",
-      async (data: {
-        projectId: string;
-        content: string;
-        type?: "user" | "ai" | "system";
-        metadata?: { codeSnippet?: string; language?: string; filePath?: string };
-      }) => {
+      async (data: { projectId?: unknown; content?: unknown; metadata?: unknown }) => {
+        const projectId = typeof data?.projectId === "string" ? data.projectId : "";
+        if (!joined.has(projectId)) {
+          return fail("Join the project chat before sending messages.");
+        }
+        if (typeof data.content !== "string" || !data.content.trim()) return;
+
+        const room = roomName(projectId);
+        const content = data.content.trim();
+
+        let userMessage;
         try {
-          const { projectId, content, type, metadata } = data;
-
-          if (!content || !content.trim()) return;
-
-          // Persist message to DB
-          const message = await ChatMessage.create({
+          userMessage = await ChatMessage.create({
             project: projectId,
             sender: user.id,
             senderName: user.name,
-            content: content.trim(),
-            type: type || "user",
-            metadata,
+            content,
+            type: "user", // clients can never create ai/system messages
+            metadata: sanitizeMetadata(data.metadata),
           });
+          io.to(room).emit("chat:message", userMessage.toJSON());
+        } catch {
+          return fail("Failed to send message.");
+        }
 
-          const room = `project:${projectId}`;
+        if (!AI_PREFIX.test(content)) return;
 
-          // Broadcast to everyone in the room (including sender)
-          io.to(room).emit("chat:message", {
-            _id: message._id,
-            project: projectId,
-            sender: user.id,
-            senderName: user.name,
-            content: message.content,
-            type: message.type,
-            metadata: message.metadata,
-            createdAt: message.createdAt,
+        // ── Ask Claude and post its answer to the room ────
+        io.to(room).emit("chat:ai-thinking", { projectId, thinking: true });
+        try {
+          const project = await getAccessibleProject(projectId, user.id);
+          const history = await loadHistory(project._id, userMessage._id);
+          const result = await askProjectQuestion(
+            project,
+            content.replace(AI_PREFIX, ""),
+            history
+          );
+
+          const aiMessage = await ChatMessage.create({
+            project: project._id,
+            sender: user.id, // the user who asked
+            senderName: "AI Assistant",
+            content: result.answer,
+            type: "ai",
+            metadata: {
+              sources: result.sources.map((s) => ({
+                path: s.path,
+                startLine: s.start_line,
+                endLine: s.end_line,
+                score: s.score,
+              })),
+            },
           });
+          io.to(room).emit("chat:message", aiMessage.toJSON());
         } catch (error) {
-          socket.emit("chat:error", {
-            message: "Failed to send message.",
-          });
+          const message =
+            error instanceof ApiError ? error.message : "The AI assistant could not answer.";
+          console.error("AI chat answer failed:", error);
+          io.to(room).emit("chat:ai-error", { message });
+        } finally {
+          io.to(room).emit("chat:ai-thinking", { projectId, thinking: false });
         }
       }
     );
 
-    // ── Typing indicator ──────────────────────────────────
-    socket.on("chat:typing", (projectId: string) => {
-      const room = `project:${projectId}`;
-      socket.to(room).emit("chat:typing", {
-        userId: user.id,
-        userName: user.name,
-      });
+    // ── Typing indicators ─────────────────────────────────
+    socket.on("chat:typing", (projectId: unknown) => {
+      if (typeof projectId !== "string" || !joined.has(projectId)) return;
+      socket.to(roomName(projectId)).emit("chat:typing", { userId: user.id, userName: user.name });
     });
 
-    // ── Stop typing indicator ─────────────────────────────
-    socket.on("chat:stop-typing", (projectId: string) => {
-      const room = `project:${projectId}`;
-      socket.to(room).emit("chat:stop-typing", {
-        userId: user.id,
-      });
+    socket.on("chat:stop-typing", (projectId: unknown) => {
+      if (typeof projectId !== "string" || !joined.has(projectId)) return;
+      socket
+        .to(roomName(projectId))
+        .emit("chat:stop-typing", { userId: user.id, userName: user.name });
     });
 
     // ── Disconnect ────────────────────────────────────────
     socket.on("disconnect", () => {
-      // Clean up all rooms this user was in
-      for (const [room, users] of activeRooms.entries()) {
-        if (users.has(user.id)) {
-          users.delete(user.id);
-          socket.to(room).emit("chat:user-left", {
-            userId: user.id,
-            userName: user.name,
-          });
-          if (users.size === 0) {
-            activeRooms.delete(room);
-          }
-        }
-      }
-
-      console.log(`❌ ${user.name} disconnected [${socket.id}]`);
+      for (const projectId of Array.from(joined)) leave(projectId);
     });
   });
 }
