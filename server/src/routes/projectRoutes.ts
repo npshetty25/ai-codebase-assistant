@@ -6,6 +6,7 @@ import {
   updateProject,
   deleteProject,
   uploadFiles,
+  getFileContent,
 } from "../controllers";
 import { authenticate } from "../middlewares";
 
@@ -34,6 +35,13 @@ router.get("/", getProjects);
  * @access  Private
  */
 router.get("/:id", getProject);
+
+/**
+ * @route   GET /api/projects/:id/file?path=...
+ * @desc    Get one file's content
+ * @access  Private
+ */
+router.get("/:id/file", getFileContent);
 
 /**
  * @route   PUT /api/projects/:id
