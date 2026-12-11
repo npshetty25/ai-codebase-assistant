@@ -12,6 +12,17 @@ class Settings:
     HOST: str = os.getenv("AI_SERVICE_HOST", "0.0.0.0")
     PORT: int = int(os.getenv("AI_SERVICE_PORT", "8000"))
 
+    # Shared secret the Node server sends in X-Internal-Token.
+    # If empty, requests are not checked (local development only).
+    INTERNAL_TOKEN: str = os.getenv("AI_SERVICE_TOKEN", "")
+
+    # Origins allowed to call this service from a browser (comma-separated)
+    CORS_ORIGINS: list[str] = [
+        o.strip()
+        for o in os.getenv("CORS_ORIGINS", "http://localhost:5000").split(",")
+        if o.strip()
+    ]
+
     # Embedding model
     EMBEDDING_MODEL: str = os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
 
@@ -20,15 +31,16 @@ class Settings:
         os.getenv("FAISS_STORAGE_DIR", "./storage/faiss_indexes")
     )
 
-    # Chunking
-    CHUNK_SIZE: int = int(os.getenv("CHUNK_SIZE", "512"))
-    CHUNK_OVERLAP: int = int(os.getenv("CHUNK_OVERLAP", "64"))
+    # Chunking, measured in LINES of code. Small chunks keep search precise:
+    # the default embedding model only reads ~256 tokens per chunk.
+    CHUNK_SIZE: int = int(os.getenv("CHUNK_SIZE", "40"))
+    CHUNK_OVERLAP: int = int(os.getenv("CHUNK_OVERLAP", "8"))
 
-    # OpenAI (optional)
-    OPENAI_API_KEY: str | None = os.getenv("OPENAI_API_KEY")
-    OPENAI_EMBEDDING_MODEL: str = os.getenv(
-        "OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"
-    )
+    # Claude (question answering). The API key is read by the Anthropic SDK
+    # from ANTHROPIC_API_KEY.
+    CLAUDE_MODEL: str = os.getenv("CLAUDE_MODEL", "claude-opus-5-5")
+    CLAUDE_EFFORT: str = os.getenv("CLAUDE_EFFORT", "medium")
+    CLAUDE_MAX_TOKENS: int = int(os.getenv("CLAUDE_MAX_TOKENS", "16000"))
 
     def __init__(self):
         # Ensure storage directories exist
