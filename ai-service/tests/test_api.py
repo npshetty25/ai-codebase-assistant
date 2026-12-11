@@ -1,7 +1,10 @@
+import json
+
 from fastapi.testclient import TestClient
 
 from app.main import app
 from app.core import settings
+from app.api import ask as ask_module
 
 client = TestClient(app)
 
@@ -31,3 +34,27 @@ def test_ask_without_index_returns_404(monkeypatch):
     monkeypatch.setattr(settings, "INTERNAL_TOKEN", "")
     r = client.post("/ask", json={"projectId": "neverembedded", "question": "hi"})
     assert r.status_code == 404
+    r = client.post("/ask/stream", json={"projectId": "neverembedded", "question": "hi"})
+    assert r.status_code == 404
+
+
+def test_ask_stream_sends_ndjson_events(monkeypatch):
+    monkeypatch.setattr(settings, "INTERNAL_TOKEN", "")
+
+    async def fake_prepare(**kwargs):
+        return [], [{"path": "a.py", "start_line": 1, "end_line": 2, "score": 0.5}]
+
+    async def fake_stream(messages, sources):
+        yield {"type": "sources", "sources": sources}
+        yield {"type": "delta", "text": "Hi"}
+        raise ask_module.AskError(429, "Too many requests.")
+
+    monkeypatch.setattr(ask_module, "prepare_question", fake_prepare)
+    monkeypatch.setattr(ask_module, "stream_answer", fake_stream)
+
+    r = client.post("/ask/stream", json={"projectId": "p1", "question": "hi"})
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("application/x-ndjson")
+    events = [json.loads(line) for line in r.text.splitlines() if line]
+    assert [e["type"] for e in events] == ["sources", "delta", "error"]
+    assert events[-1] == {"type": "error", "status": 429, "message": "Too many requests."}

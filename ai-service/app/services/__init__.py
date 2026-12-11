@@ -7,7 +7,7 @@ from .embedder import (
     search_embeddings,
     delete_embeddings,
 )
-from .rag import ask_question, AskError
+from .rag import ask_question, prepare_question, stream_answer, AskError
 
 __all__ = [
     "analyze_codebase",
@@ -18,5 +18,7 @@ __all__ = [
     "search_embeddings",
     "delete_embeddings",
     "ask_question",
+    "prepare_question",
+    "stream_answer",
     "AskError",
 ]

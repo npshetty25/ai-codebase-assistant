@@ -3,11 +3,12 @@ Question answering over a codebase (retrieval-augmented generation).
 
 1. Find the code chunks most relevant to the question (FAISS search).
 2. Send them, with the recent conversation, to Claude.
-3. Return Claude's answer plus the code locations it was given.
+3. Stream Claude's answer (or return it whole) plus the code locations it was given.
 """
 import asyncio
 import logging
 from dataclasses import dataclass
+from typing import AsyncIterator
 
 import anthropic
 
@@ -103,18 +104,58 @@ def build_messages(
     return messages
 
 
-async def ask_question(
+def _to_ask_error(error: Exception) -> AskError | None:
+    """Map an SDK error to a user-facing AskError (None if it isn't one we know)."""
+    if isinstance(error, anthropic.AuthenticationError):
+        return AskError(500, "The AI service's Anthropic API key is missing or invalid.")
+    if isinstance(error, anthropic.PermissionDeniedError):
+        return AskError(500, "The Anthropic API key doesn't have access to this model.")
+    if isinstance(error, anthropic.RateLimitError):
+        return AskError(429, "Claude is receiving too many requests. Please try again shortly.")
+    if isinstance(error, anthropic.APIConnectionError):
+        return AskError(502, "Could not reach the Claude API.")
+    if isinstance(error, anthropic.APIStatusError):
+        # Also covers an error event sent mid-stream (status_code 200)
+        logger.error(f"Claude API error {error.status_code}: {error.message}")
+        return AskError(502, f"Claude API error ({error.status_code}).")
+    if isinstance(error, TypeError):
+        # Raised by the SDK when no credentials can be found at all
+        text = str(error).lower()
+        if "authentication" in text or "api_key" in text:
+            return AskError(
+                500,
+                "No Anthropic credentials. Set ANTHROPIC_API_KEY for the AI service.",
+            )
+    return None
+
+
+def final_answer(message) -> str:
+    """The answer to show once Claude has finished.
+
+    On a refusal any partial text is discarded, so clients must replace
+    what they streamed with this.
+    """
+    if message.stop_reason == "refusal":
+        return "I can't help with that request."
+    answer = "".join(block.text for block in message.content if block.type == "text").strip()
+    if message.stop_reason == "max_tokens":
+        answer += "\n\n_(Answer cut off because it reached the length limit.)_"
+    return answer or "(No answer was returned.)"
+
+
+async def prepare_question(
     project_id: str,
     project_name: str,
     question: str,
     history: list[dict],
     top_k: int,
-) -> AskResult:
-    """Answer a question about a project's code with Claude."""
-    # CPU-bound (embedding the question), so keep it off the event loop.
-    # Raises FileNotFoundError if the project was never embedded.
-    results = await asyncio.to_thread(search_embeddings, project_id, question, top_k)
+) -> tuple[list[dict], list[dict]]:
+    """Retrieve the relevant code and build the Claude messages.
 
+    Raises FileNotFoundError if the project was never embedded.
+    """
+    # CPU-bound (embedding the question), so keep it off the event loop.
+    results = await asyncio.to_thread(search_embeddings, project_id, question, top_k)
     messages = build_messages(project_name, question, history, results)
     sources = [
         {
@@ -125,11 +166,25 @@ async def ask_question(
         }
         for r in results
     ]
+    return messages, sources
+
+
+async def stream_answer(messages: list[dict], sources: list[dict]) -> AsyncIterator[dict]:
+    """Ask Claude and yield events as the answer is written:
+
+    - {"type": "sources", "sources": [...]}   first, before any text
+    - {"type": "delta", "text": "..."}        each new piece of text
+    - {"type": "done", "answer", "model", "stop_reason"}   last; `answer` is
+      authoritative (on a refusal it replaces the streamed text)
+
+    Raises AskError on failure, possibly after some deltas were sent.
+    """
+    yield {"type": "sources", "sources": sources}
 
     try:
-        # Streaming avoids HTTP timeouts on long answers; we only need the
-        # final message. `fallbacks: "default"` retries on another model if
-        # the request is declined by a safety classifier.
+        # `fallbacks: "default"` retries on another model if a safety
+        # classifier declines. A decline mid-answer continues on the same
+        # stream, so text already sent stays valid.
         async with _get_client().beta.messages.stream(
             model=settings.CLAUDE_MODEL,
             max_tokens=settings.CLAUDE_MAX_TOKENS,
@@ -139,36 +194,34 @@ async def ask_question(
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",
         ) as stream:
+            async for text in stream.text_stream:
+                if text:
+                    yield {"type": "delta", "text": text}
             message = await stream.get_final_message()
-    except anthropic.AuthenticationError:
-        raise AskError(500, "The AI service's Anthropic API key is missing or invalid.")
-    except anthropic.PermissionDeniedError:
-        raise AskError(500, "The Anthropic API key doesn't have access to this model.")
-    except anthropic.RateLimitError:
-        raise AskError(429, "Claude is receiving too many requests. Please try again shortly.")
-    except anthropic.APIConnectionError:
-        raise AskError(502, "Could not reach the Claude API.")
-    except anthropic.APIStatusError as e:
-        logger.error(f"Claude API error {e.status_code}: {e.message}")
-        raise AskError(502, f"Claude API error ({e.status_code}).")
-    except TypeError as e:
-        # Raised by the SDK when no credentials can be found at all
-        if "authentication" in str(e).lower() or "api_key" in str(e).lower():
-            raise AskError(
-                500,
-                "No Anthropic credentials. Set ANTHROPIC_API_KEY for the AI service.",
-            )
-        raise
+    except (anthropic.APIError, TypeError) as error:
+        mapped = _to_ask_error(error)
+        if mapped is None:
+            raise
+        raise mapped from error
 
-    if message.stop_reason == "refusal":
-        return AskResult(
-            answer="I can't help with that request.",
-            sources=sources,
-            model=message.model,
-        )
+    yield {
+        "type": "done",
+        "answer": final_answer(message),
+        "model": message.model,
+        "stop_reason": message.stop_reason,
+    }
 
-    answer = "".join(block.text for block in message.content if block.type == "text").strip()
-    if message.stop_reason == "max_tokens":
-        answer += "\n\n_(Answer cut off because it reached the length limit.)_"
 
-    return AskResult(answer=answer or "(No answer was returned.)", sources=sources, model=message.model)
+async def ask_question(
+    project_id: str,
+    project_name: str,
+    question: str,
+    history: list[dict],
+    top_k: int,
+) -> AskResult:
+    """Answer a question about a project's code with Claude, all at once."""
+    messages, sources = await prepare_question(project_id, project_name, question, history, top_k)
+    async for event in stream_answer(messages, sources):
+        if event["type"] == "done":
+            return AskResult(answer=event["answer"], sources=sources, model=event["model"])
+    raise AskError(502, "Claude returned no answer.")
