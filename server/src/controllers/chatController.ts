@@ -1,5 +1,5 @@
 import { Request, Response } from "express";
-import { ChatMessage } from "../models";
+import { ChatMessage, MAX_USER_MESSAGE_CHARS } from "../models";
 import { ApiError, asyncHandler } from "../utils";
 import { getAccessibleProject } from "../services";
 
@@ -41,6 +41,9 @@ export const postMessage = asyncHandler(
 
     if (typeof content !== "string" || !content.trim()) {
       throw ApiError.badRequest("Message content is required.");
+    }
+    if (content.trim().length > MAX_USER_MESSAGE_CHARS) {
+      throw ApiError.badRequest(`Messages can be at most ${MAX_USER_MESSAGE_CHARS} characters.`);
     }
 
     const message = await ChatMessage.create({

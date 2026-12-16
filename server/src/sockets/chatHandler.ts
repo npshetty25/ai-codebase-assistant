@@ -1,6 +1,6 @@
 import { Server as SocketIOServer, Socket } from "socket.io";
 import { Types } from "mongoose";
-import { ChatMessage, ChatSource, User } from "../models";
+import { ChatMessage, ChatSource, User, MAX_USER_MESSAGE_CHARS, MAX_AI_MESSAGE_CHARS } from "../models";
 import { verifyToken, ApiError } from "../utils";
 import { getAccessibleProject, streamProjectQuestion, AskHistoryTurn } from "../services";
 import { sanitizeMetadata } from "../controllers/chatController";
@@ -39,6 +39,37 @@ function removeFromRoom(room: string, userId: string): boolean {
   users.delete(userId);
   if (users.size === 0) activeRooms.delete(room);
   return true;
+}
+
+/** An AI answer being streamed into a room: what has been sent so far. */
+interface LiveStream {
+  streamId: string;
+  sources: ChatSource[];
+  content: string;
+}
+
+// room -> streamId -> answer in progress, so people who join mid-answer see all of it
+const liveStreams = new Map<string, Map<string, LiveStream>>();
+
+function startLiveStream(room: string, streamId: string): LiveStream {
+  if (!liveStreams.has(room)) liveStreams.set(room, new Map());
+  const stream: LiveStream = { streamId, sources: [], content: "" };
+  liveStreams.get(room)!.set(streamId, stream);
+  return stream;
+}
+
+function endLiveStream(room: string, streamId: string) {
+  const streams = liveStreams.get(room);
+  streams?.delete(streamId);
+  if (streams?.size === 0) liveStreams.delete(room);
+}
+
+const roomStreams = (room: string) => Array.from(liveStreams.get(room)?.values() ?? []);
+
+/** Text saved when an answer fails halfway: what was written, marked as cut off. */
+export function interruptedAnswer(partial: string, reason: string): string {
+  const note = `\n\n*(The answer was interrupted: ${reason})*`;
+  return partial.slice(0, MAX_AI_MESSAGE_CHARS - note.length).trimEnd() + note;
 }
 
 const activeUsers = (room: string) =>
@@ -146,7 +177,12 @@ export function registerChatHandlers(io: SocketIOServer): void {
           userName: user.name,
           activeUsers: activeUsers(room),
         });
-        socket.emit("chat:room-info", { projectId: id, activeUsers: activeUsers(room) });
+        // Includes answers being written right now, so they show in full
+        socket.emit("chat:room-info", {
+          projectId: id,
+          activeUsers: activeUsers(room),
+          streams: roomStreams(room),
+        });
       } catch {
         fail(NO_ACCESS);
       }
@@ -183,6 +219,9 @@ export function registerChatHandlers(io: SocketIOServer): void {
           return fail("Join the project chat before sending messages.");
         }
         if (typeof data.content !== "string" || !data.content.trim()) return;
+        if (data.content.trim().length > MAX_USER_MESSAGE_CHARS) {
+          return fail(`Messages can be at most ${MAX_USER_MESSAGE_CHARS} characters.`);
+        }
 
         const room = roomName(projectId);
         const content = data.content.trim();
@@ -220,11 +259,41 @@ export function registerChatHandlers(io: SocketIOServer): void {
         // chat:ai-delta  { projectId, streamId, text }      (batched)
         // chat:message   { ...saved AI message, streamId }  replaces the stream
         // chat:ai-error  { projectId, streamId, message }
+        // If it fails after some text was written, that text is saved (marked
+        // as interrupted) and sent as chat:message before chat:ai-error.
         const streamId = new Types.ObjectId().toString();
-        const sendDeltas = batchDeltas((text) =>
-          io.to(room).emit("chat:ai-delta", { projectId, streamId, text })
-        );
+        const live = startLiveStream(room, streamId);
+        const sendDeltas = batchDeltas((text) => {
+          live.content += text; // only text the room has actually received
+          io.to(room).emit("chat:ai-delta", { projectId, streamId, text });
+        });
         let sources: ChatSource[] = [];
+        let finished = false;
+
+        const saveAnswer = async (content: string) => {
+          const aiMessage = await ChatMessage.create({
+            project: project._id,
+            sender: user.id, // the user who asked
+            senderName: "AI Assistant",
+            content: content.slice(0, MAX_AI_MESSAGE_CHARS),
+            type: "ai",
+            metadata: { sources },
+          });
+          endLiveStream(room, streamId);
+          io.to(room).emit("chat:message", { ...aiMessage.toJSON(), streamId });
+        };
+
+        const failAnswer = async (message: string) => {
+          sendDeltas.flush();
+          if (live.content.trim()) {
+            try {
+              await saveAnswer(interruptedAnswer(live.content, message));
+            } catch (error) {
+              console.error("Could not save interrupted AI answer:", error);
+            }
+          }
+          io.to(room).emit("chat:ai-error", { projectId, streamId, message });
+        };
 
         io.to(room).emit("chat:ai-thinking", { projectId, thinking: true });
         try {
@@ -243,33 +312,32 @@ export function registerChatHandlers(io: SocketIOServer): void {
                 endLine: s.end_line,
                 score: s.score,
               }));
+              live.sources = sources;
               io.to(room).emit("chat:ai-start", { projectId, streamId, sources });
             } else if (event.type === "delta") {
               sendDeltas.push(event.text);
             } else if (event.type === "done") {
               sendDeltas.flush();
-              const aiMessage = await ChatMessage.create({
-                project: project._id,
-                sender: user.id, // the user who asked
-                senderName: "AI Assistant",
-                content: event.answer,
-                type: "ai",
-                metadata: { sources },
-              });
-              io.to(room).emit("chat:message", { ...aiMessage.toJSON(), streamId });
+              finished = true; // the answer is complete, even if saving it fails below
+              await saveAnswer(event.answer);
             } else if (event.type === "error") {
-              sendDeltas.flush();
-              io.to(room).emit("chat:ai-error", { projectId, streamId, message: event.message });
+              finished = true;
+              await failAnswer(event.message);
             }
           }
         } catch (error) {
-          sendDeltas.flush();
-          const message =
-            error instanceof ApiError ? error.message : "The AI assistant could not answer.";
           console.error("AI chat answer failed:", error);
-          io.to(room).emit("chat:ai-error", { projectId, streamId, message });
+          if (!finished) {
+            finished = true;
+            await failAnswer(
+              error instanceof ApiError ? error.message : "The AI assistant could not answer."
+            );
+          } else {
+            io.to(room).emit("chat:ai-error", { projectId, streamId, message: "The answer could not be saved." });
+          }
         } finally {
           sendDeltas.flush();
+          endLiveStream(room, streamId);
           io.to(room).emit("chat:ai-thinking", { projectId, thinking: false });
         }
       }

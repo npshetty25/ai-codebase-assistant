@@ -11,5 +11,5 @@ export { INVITE_TTL_MS, inviteExpiry, activeInviteFilter } from "./ProjectInvite
 export { ProjectFile } from "./ProjectFile";
 export type { IProjectFile, ProjectFileInput } from "./ProjectFile";
 
-export { ChatMessage } from "./ChatMessage";
+export { ChatMessage, MAX_USER_MESSAGE_CHARS, MAX_AI_MESSAGE_CHARS } from "./ChatMessage";
 export type { IChatMessage, ChatSource } from "./ChatMessage";

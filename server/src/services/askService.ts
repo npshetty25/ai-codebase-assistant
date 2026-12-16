@@ -9,6 +9,17 @@ import {
 } from "./aiService";
 
 const MAX_QUESTION_CHARS = 4000;
+// The AI service accepts at most this many characters per history turn
+export const MAX_HISTORY_TURN_CHARS = 20000;
+
+/** Shorten long turns (e.g. long earlier answers) so the AI service accepts them. */
+export function clipHistory(history: AskHistoryTurn[]): AskHistoryTurn[] {
+  return history.map((t) =>
+    t.content.length > MAX_HISTORY_TURN_CHARS
+      ? { ...t, content: t.content.slice(0, MAX_HISTORY_TURN_CHARS - 20) + "\n[…shortened]" }
+      : t
+  );
+}
 
 /**
  * Check a question can be asked about this project. Returns the trimmed question.
@@ -50,7 +61,7 @@ export async function askProjectQuestion(
       projectId: String(project._id),
       projectName: project.name,
       question: q,
-      history,
+      history: clipHistory(history),
       topK: 8,
     });
   } catch (error) {
@@ -81,7 +92,7 @@ export async function streamProjectQuestion(
         projectId: String(project._id),
         projectName: project.name,
         question: q,
-        history,
+        history: clipHistory(history),
         topK: 8,
       },
       signal

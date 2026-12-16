@@ -1,5 +1,10 @@
 import mongoose, { Document, Schema, Types } from "mongoose";
 
+/** Longest message a user can send. */
+export const MAX_USER_MESSAGE_CHARS = 20000;
+/** Longest stored AI answer (Claude can write up to CLAUDE_MAX_TOKENS tokens). */
+export const MAX_AI_MESSAGE_CHARS = 100000;
+
 // ─── Interface ───────────────────────────────────────────────
 // A code location an AI answer was based on
 export interface ChatSource {
@@ -47,7 +52,8 @@ const chatMessageSchema = new Schema<IChatMessage>(
     content: {
       type: String,
       required: [true, "Message content is required"],
-      maxlength: [20000, "Message must be at most 20000 characters"],
+      // User messages are limited to MAX_USER_MESSAGE_CHARS where they are created
+      maxlength: [MAX_AI_MESSAGE_CHARS, `Message must be at most ${MAX_AI_MESSAGE_CHARS} characters`],
     },
     type: {
       type: String,
