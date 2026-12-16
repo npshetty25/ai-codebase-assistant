@@ -13,6 +13,7 @@ Upload a codebase as a `.zip`, browse it, search it in plain English, and ask Cl
 
 - **📦 Upload**: `.zip` up to 50 MB. Skips `node_modules`, build output and `.env` files, and refuses unsafe archive paths.
 - **🐙 GitHub import**: paste a public repo link (optionally a branch or tag). The repo's zip is downloaded (max 50 MB) and goes through the same checks as an upload.
+- **🔄 Keep it current**: editors can **Sync from GitHub** (same or another branch) or **Upload a new version** as a zip. Only added, changed and removed files are written, and the search index is updated for just those files.
 - **📁 Browse**: folder tree with filter, syntax-highlighted viewer with line numbers, deep links to `?file=…&lines=…`.
 - **🤖 Ask AI**: retrieval-augmented Q&A with Claude. Answers stream in as they're written, cite `path:start-end`, and each citation opens the code.
 - **🔍 Semantic search**: natural-language search over code using sentence-transformers and FAISS. Re-indexing embeds only files that were added, changed or deleted (tracked by content hash), and the project shows "Index outdated" when files changed since.
@@ -105,6 +106,8 @@ All routes are under `/api` and need `Authorization: Bearer <jwt>` except regist
 | `GET` | `/auth/me` | Current user |
 | `POST` | `/upload/codebase` | Multipart: `codebase` (.zip), `name`, `description` |
 | `POST` | `/upload/github` | `{ repoUrl, branch?, name?, description? }` imports a public GitHub repo (10 per 15 min) |
+| `POST` | `/upload/codebase/:id` | Multipart `codebase` (.zip): new version of a project, only changed files are written (editor) |
+| `POST` | `/upload/github/:id/sync` | `{ branch? }` downloads an imported repo again and updates changed files (editor; shares the GitHub limit) |
 | `GET` | `/projects` | Your projects and those shared with you (each has `role`) |
 | `GET` / `PUT` / `DELETE` | `/projects/:id` | Project with file list and your `role` / update (editor) / delete everything (owner) |
 | `GET` | `/projects/:id/file?path=…` | One file's content |
