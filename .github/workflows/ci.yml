@@ -26,6 +26,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: client/package-lock.json }
       - run: npm ci
+      - run: npm run lint
       - run: npm run build
 
   ai-service:
@@ -36,8 +37,8 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       # The tests mock the embedding model and Claude, so torch and
-      # sentence-transformers aren't needed here.
-      - run: pip install fastapi pydantic python-dotenv numpy httpx anthropic pytest
+      # sentence-transformers aren't needed here. FAISS is real (index tests).
+      - run: pip install fastapi pydantic python-dotenv numpy httpx anthropic faiss-cpu pytest
       - run: pytest -q
 
   cpp-analyzer:
