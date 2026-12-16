@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { uploadCodebase, importFromGitHub } from "../controllers";
+import { uploadCodebase, importFromGitHub, uploadNewVersion, syncFromGitHub } from "../controllers";
 import { authenticate, uploadZip, rateLimit } from "../middlewares";
 
 const router = Router();
@@ -16,6 +16,14 @@ router.use(authenticate);
  */
 router.post("/codebase", uploadZip, uploadCodebase);
 
+/**
+ * @route   POST /api/upload/codebase/:projectId
+ * @desc    Upload a new version of a project: only changed files are updated
+ * @access  Private (editor)
+ * @file    codebase (.zip, max 50MB)
+ */
+router.post("/codebase/:projectId", uploadZip, uploadNewVersion);
+
 // GitHub allows 60 unauthenticated API calls per hour per server IP
 const githubLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -30,5 +38,13 @@ const githubLimiter = rateLimit({
  * @body    repoUrl (required), branch, name, description
  */
 router.post("/github", githubLimiter, importFromGitHub);
+
+/**
+ * @route   POST /api/upload/github/:projectId/sync
+ * @desc    Download an imported project's repo again and update changed files
+ * @access  Private (editor)
+ * @body    branch (optional; defaults to the imported branch or tag)
+ */
+router.post("/github/:projectId/sync", githubLimiter, syncFromGitHub);
 
 export default router;

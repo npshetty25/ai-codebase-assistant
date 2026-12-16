@@ -8,7 +8,7 @@ export {
   uploadFiles,
   getFileContent,
 } from "./projectController";
-export { uploadCodebase, importFromGitHub } from "./uploadController";
+export { uploadCodebase, importFromGitHub, uploadNewVersion, syncFromGitHub } from "./uploadController";
 export { getChatHistory, postMessage } from "./chatController";
 export {
   listMembers,

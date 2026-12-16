@@ -19,6 +19,8 @@ export type {
   ManifestEntry,
 } from "./aiService";
 export { syncProjectIndex, projectFileSource } from "./embedService";
+export { syncProjectFromZip, diffFiles, summarizeDiff } from "./projectSync";
+export type { FileDiff, SyncSummary } from "./projectSync";
 export type { EmbedSource } from "./embedService";
 export { cppAnalyzerService } from "./cppAnalyzerService";
 export type { CppAnalysisResult } from "./cppAnalyzerService";

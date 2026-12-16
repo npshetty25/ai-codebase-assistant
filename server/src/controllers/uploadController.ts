@@ -11,6 +11,9 @@ import {
   validateRef,
   fetchRepoInfo,
   downloadRepoZip,
+  getAccessibleProject,
+  syncProjectFromZip,
+  SyncSummary,
 } from "../services";
 import { UPLOAD_DIR } from "../middlewares/upload";
 
@@ -44,6 +47,51 @@ export const uploadCodebase = asyncHandler(
       success: true,
       message: `Codebase uploaded successfully. ${files.length} files extracted.`,
       data: importResponse(project, files),
+    });
+  }
+);
+
+/** "3 added, 1 changed, 2 removed" or "no files changed" */
+function describeSync(s: SyncSummary): string {
+  const parts = [
+    s.added && `${s.added} added`,
+    s.changed && `${s.changed} changed`,
+    s.removed && `${s.removed} removed`,
+  ].filter(Boolean);
+  return parts.length ? parts.join(", ") : "no files changed";
+}
+
+// ─── Upload a new version of a project (Zip) ─────────────────
+// Replaces the project's files with the archive's: only added, changed and
+// removed files are written, so the next embed re-indexes just those.
+export const uploadNewVersion = asyncHandler(
+  async (req: Request, res: Response): Promise<void> => {
+    if (!req.file) {
+      throw ApiError.badRequest("Please upload a .zip file.");
+    }
+    const zipPath = req.file.path;
+
+    let project;
+    try {
+      project = await getAccessibleProject(req.params.projectId, req.user!._id, {
+        minRole: "editor",
+        withStoragePath: true,
+      });
+    } catch (error) {
+      fs.rmSync(zipPath, { force: true });
+      throw error;
+    }
+
+    const summary = await syncProjectFromZip(project, {
+      zipPath,
+      uploadDir: UPLOAD_DIR,
+      set: { uploadedZip: req.file.filename },
+    });
+
+    res.status(200).json({
+      success: true,
+      message: `New version uploaded: ${describeSync(summary)}.`,
+      data: summary,
     });
   }
 );
@@ -88,6 +136,48 @@ export const importFromGitHub = asyncHandler(
       success: true,
       message: `Imported ${info.fullName}@${ref}. ${files.length} files extracted.`,
       data: importResponse(project, files),
+    });
+  }
+);
+
+// ─── Sync an imported project from GitHub ────────────────────
+// Body: { branch? } (defaults to the branch or tag it was imported from)
+// Downloads the repo again and updates only the files that changed.
+export const syncFromGitHub = asyncHandler(
+  async (req: Request, res: Response): Promise<void> => {
+    const project = await getAccessibleProject(req.params.projectId, req.user!._id, {
+      minRole: "editor",
+      withStoragePath: true,
+    });
+    if (!project.repoUrl?.startsWith("https://github.com/")) {
+      throw ApiError.badRequest("This project wasn't imported from GitHub.");
+    }
+
+    const parsed = parseGitHubUrl(project.repoUrl);
+    const branch = cleanName(req.body?.branch);
+    const requestedRef = branch ? validateRef(branch) : project.repoRef;
+    const info = await fetchRepoInfo(parsed.owner, parsed.repo);
+    const ref = requestedRef || info.defaultBranch;
+
+    const zipPath = path.join(UPLOAD_DIR, `github-${Date.now()}-${crypto.randomUUID()}.zip`);
+    try {
+      await downloadRepoZip(info.owner, info.repo, ref, zipPath);
+    } catch (error) {
+      fs.rmSync(zipPath, { force: true });
+      throw error;
+    }
+
+    const summary = await syncProjectFromZip(project, {
+      zipPath,
+      uploadDir: UPLOAD_DIR,
+      stripRootFolder: true,
+      set: { repoRef: ref },
+    });
+
+    res.status(200).json({
+      success: true,
+      message: `Synced ${info.fullName}@${ref}: ${describeSync(summary)}.`,
+      data: { ...summary, repoRef: ref },
     });
   }
 );
