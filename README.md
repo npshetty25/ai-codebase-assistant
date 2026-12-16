@@ -20,7 +20,7 @@ Upload a codebase as a `.zip`, browse it, search it in plain English, and ask Cl
 - **📊 Analysis**: language breakdown and size metrics, saved with the project.
 - **🧪 Code quality**: a native C++ analyzer flags unused variables, long functions and complex files.
 - **💬 Team chat**: real-time Socket.io rooms per project. Tick **Ask AI**, or start a message with `@ai`, and Claude's answer streams into the room for everyone.
-- **👥 Sharing**: invite people by email as **editor** or **viewer**. They accept from their dashboard and get the project, its search, Ask AI and chat. The owner can change roles, remove members or revoke invites, and members can leave.
+- **👥 Sharing**: invite people by email as **editor** or **viewer**. They accept from their dashboard and get the project, its search, Ask AI and chat. The owner can change roles, remove members, revoke invites or hand the project to a member, and members can leave. Invites expire after 14 days (inviting again renews them).
 - **🔐 Auth**: JWT and bcrypt. Every project route and chat room checks the user's role, and login is rate-limited.
 
 ## 🏗 Architecture
@@ -117,6 +117,7 @@ All routes are under `/api` and need `Authorization: Bearer <jwt>` except regist
 | `DELETE` | `/projects/:id/invites/:inviteId` | Revoke a pending invite (owner) |
 | `PATCH` | `/projects/:id/members/:userId` | Change a member's role `{ role }` (owner) |
 | `DELETE` | `/projects/:id/members/:userId` | Remove a member (owner), or leave (yourself) |
+| `POST` | `/projects/:id/transfer` | Make a member the owner `{ userId }`; you become an editor (owner) |
 | `GET` | `/invites` | Pending invites for your email |
 | `POST` | `/invites/:inviteId/accept`, `/invites/:inviteId/decline` | Answer an invite |
 | `POST` | `/ask/:id/analyze` | Language and size summary (editor) |
