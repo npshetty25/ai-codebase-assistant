@@ -215,7 +215,15 @@ export default function ProjectViewPage() {
         />
       )}
       {tab === 'quality' && <QualityTab projectId={id} onOpen={openLocation} />}
-      {tab === 'team' && <TeamTab projectId={id} role={role} onLeft={() => navigate('/dashboard')} />}
+      {tab === 'team' && (
+        <TeamTab
+          key={role}
+          projectId={id}
+          role={role}
+          onLeft={() => navigate('/dashboard')}
+          onTransferred={() => projectsAPI.get(id).then((res) => setProject(res.data.data.project))}
+        />
+      )}
     </div>
   );
 }

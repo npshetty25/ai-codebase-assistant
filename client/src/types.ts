@@ -40,6 +40,12 @@ export type MemberRole = Exclude<ProjectRole, 'owner'>;
 
 export const canEdit = (role?: ProjectRole) => role === 'owner' || role === 'editor';
 
+/** "today", "tomorrow" or "in 5 days" until an ISO date (for invite expiry). */
+export function daysUntil(iso: string): string {
+  const days = Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000);
+  return days <= 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`;
+}
+
 /** Files changed after the last embed: search and Ask AI may miss the changes. */
 export const isIndexOutdated = (m: { embeddedAt?: string; filesChangedAt?: string }) =>
   Boolean(m.embeddedAt && m.filesChangedAt && new Date(m.filesChangedAt) > new Date(m.embeddedAt));
@@ -80,7 +86,7 @@ export interface TeamInfo {
   owner: UserSummary | null;
   members: (UserSummary & { role: MemberRole; addedAt: string })[];
   /** Pending invites; only sent to the owner. */
-  invites: { id: string; email: string; role: MemberRole; createdAt: string }[];
+  invites: { id: string; email: string; role: MemberRole; createdAt: string; expiresAt: string }[];
 }
 
 /** GET /invites: an invite addressed to the signed-in user. */
@@ -88,6 +94,7 @@ export interface MyInvite {
   id: string;
   role: MemberRole;
   createdAt: string;
+  expiresAt: string;
   project: { id: string; name: string; description: string };
   invitedBy: string;
 }

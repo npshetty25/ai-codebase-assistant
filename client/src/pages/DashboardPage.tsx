@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { invitesAPI, projectsAPI, uploadAPI } from '../services/api';
-import { errorMessage, type MyInvite, type ProjectRole } from '../types';
+import { daysUntil, errorMessage, type MyInvite, type ProjectRole } from '../types';
 
 interface Project {
   _id: string;
@@ -183,7 +183,7 @@ export default function DashboardPage() {
                 <div className="min-w-0 flex-1">
                   <div className="font-medium text-gray-200 truncate">{invite.project.name}</div>
                   <div className="text-xs text-gray-500">
-                    {invite.invitedBy} invited you as <span className="text-gray-300">{invite.role}</span>
+                    {invite.invitedBy} invited you as <span className="text-gray-300">{invite.role}</span> · expires {daysUntil(invite.expiresAt)}
                   </div>
                 </div>
                 <div className="flex gap-2 shrink-0">

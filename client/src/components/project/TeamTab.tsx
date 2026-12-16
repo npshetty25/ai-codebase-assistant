@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { teamAPI } from '../../services/api';
 import { useAuth } from '../../context/useAuth';
-import { errorMessage, type MemberRole, type ProjectRole, type TeamInfo } from '../../types';
+import { daysUntil, errorMessage, type MemberRole, type ProjectRole, type TeamInfo } from '../../types';
 
 interface Props {
   projectId: string;
   role: ProjectRole;
   /** Called after the signed-in user leaves the project. */
   onLeft: () => void;
+  /** Called after the owner hands the project to someone else. */
+  onTransferred: () => void;
 }
 
 const ROLE_HELP: Record<MemberRole, string> = {
@@ -21,7 +23,7 @@ const Avatar = ({ name }: { name: string }) => (
   </div>
 );
 
-export default function TeamTab({ projectId, role, onLeft }: Props) {
+export default function TeamTab({ projectId, role, onLeft, onTransferred }: Props) {
   const { user } = useAuth();
   const isOwner = role === 'owner';
   const [team, setTeam] = useState<TeamInfo | null>(null);
@@ -81,6 +83,19 @@ export default function TeamTab({ projectId, role, onLeft }: Props) {
       onLeft();
     } catch (err) {
       setError(errorMessage(err, 'Could not leave the project.'));
+      setBusy(false);
+    }
+  };
+
+  const transfer = async (id: string, name: string) => {
+    if (!confirm(`Make ${name} the owner of this project?\n\nYou'll become an editor: you can no longer invite people, change roles or delete the project.`)) return;
+    setBusy(true);
+    setError('');
+    try {
+      await teamAPI.transfer(projectId, id);
+      onTransferred();
+    } catch (err) {
+      setError(errorMessage(err, 'Could not transfer ownership.'));
       setBusy(false);
     }
   };
@@ -181,6 +196,14 @@ export default function TeamTab({ projectId, role, onLeft }: Props) {
                     <option value="editor">Editor</option>
                   </select>
                   <button
+                    onClick={() => transfer(m.id, m.name)}
+                    className="text-xs text-gray-500 hover:text-brand-300 disabled:opacity-40 whitespace-nowrap"
+                    disabled={busy}
+                    title="Hand this project over; you stay on as an editor"
+                  >
+                    Make owner
+                  </button>
+                  <button
                     onClick={() =>
                       confirm(`Remove ${m.name} from this project?`) &&
                       act(() => teamAPI.removeMember(projectId, m.id), `${m.name} was removed.`)
@@ -217,7 +240,7 @@ export default function TeamTab({ projectId, role, onLeft }: Props) {
                 <div className="min-w-0 flex-1">
                   <div className="text-gray-300 truncate">{i.email}</div>
                   <div className="text-xs text-gray-500">
-                    {i.role} · invited {new Date(i.createdAt).toLocaleDateString()}
+                    {i.role} · invited {new Date(i.createdAt).toLocaleDateString()} · expires {daysUntil(i.expiresAt)}
                   </div>
                 </div>
                 <button

@@ -156,6 +156,9 @@ export const teamAPI = {
   /** Remove a member (owner), or leave when userId is your own id. */
   removeMember: (projectId: string, userId: string) =>
     api.delete(`/projects/${projectId}/members/${userId}`),
+  /** Make a member the owner; you become an editor. */
+  transfer: (projectId: string, userId: string) =>
+    api.post(`/projects/${projectId}/transfer`, { userId }),
 };
 
 export const invitesAPI = {
