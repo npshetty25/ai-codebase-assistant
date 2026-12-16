@@ -2,10 +2,14 @@
 from .analyzer import analyze_codebase
 from .chunker import chunk_code, CodeChunk
 from .embedder import (
-    generate_embeddings,
-    store_embeddings,
-    search_embeddings,
+    IndexOutOfDate,
+    content_hash,
     delete_embeddings,
+    generate_embeddings,
+    plan_update,
+    rebuild_index,
+    search_embeddings,
+    update_index,
 )
 from .rag import ask_question, prepare_question, stream_answer, AskError
 
@@ -13,10 +17,14 @@ __all__ = [
     "analyze_codebase",
     "chunk_code",
     "CodeChunk",
-    "generate_embeddings",
-    "store_embeddings",
-    "search_embeddings",
+    "IndexOutOfDate",
+    "content_hash",
     "delete_embeddings",
+    "generate_embeddings",
+    "plan_update",
+    "rebuild_index",
+    "search_embeddings",
+    "update_index",
     "ask_question",
     "prepare_question",
     "stream_answer",

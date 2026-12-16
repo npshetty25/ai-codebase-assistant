@@ -1,15 +1,29 @@
 """
-/embed endpoint.
-Breaks code into chunks, generates embeddings, and stores them in FAISS.
+/embed endpoints.
+Break code into chunks, embed them and keep them in a per-project FAISS index.
+
+- POST /embed          rebuild the whole index from all files
+- POST /embed/plan     compare file hashes with the index: what changed?
+- POST /embed/update   re-embed only added/changed files, drop deleted ones
+- DELETE /embed/{id}   delete the index
 """
 import logging
+
 from fastapi import APIRouter, HTTPException
-from app.models import EmbedRequest, EmbedResponse
+
+from app.models import (
+    EmbedPlanRequest,
+    EmbedPlanResponse,
+    EmbedRequest,
+    EmbedResponse,
+    EmbedUpdateRequest,
+)
 from app.services import (
-    chunk_code,
-    generate_embeddings,
-    store_embeddings,
+    IndexOutOfDate,
     delete_embeddings,
+    plan_update,
+    rebuild_index,
+    update_index,
 )
 
 logger = logging.getLogger(__name__)
@@ -17,66 +31,93 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+def _response(project_id: str, result: dict) -> EmbedResponse:
+    if result["full"]:
+        message = (
+            f"Indexed {result['files_indexed']} files "
+            f"({result['total_chunks']} chunks)."
+        )
+    elif result["files_indexed"] == 0 and result["files_removed"] == 0:
+        message = f"Index already up to date ({result['total_chunks']} chunks)."
+    else:
+        message = (
+            f"Re-embedded {result['files_indexed']} changed files and removed "
+            f"{result['files_removed']} deleted files "
+            f"({result['total_chunks']} chunks in the index)."
+        )
+    return EmbedResponse(
+        projectId=project_id,
+        message=message,
+        full=result["full"],
+        filesIndexed=result["files_indexed"],
+        filesRemoved=result["files_removed"],
+        chunksAdded=result["chunks_added"],
+        chunksRemoved=result["chunks_removed"],
+        totalChunks=result["total_chunks"],
+        chunksProcessed=result["total_chunks"],
+    )
+
+
+def _files(files) -> list[dict]:
+    return [f.model_dump() for f in files]
+
+
 @router.post("/embed", response_model=EmbedResponse)
 def embed(request: EmbedRequest):
     """
-    Chunk code files, generate embeddings, and store in FAISS index.
+    Rebuild a project's index from all of its files.
 
     - **projectId**: Unique project identifier (used as index key)
-    - **files**: List of source code files to embed
+    - **files**: Every source file of the project
     """
+    if not request.files:
+        raise HTTPException(status_code=400, detail="No files provided for embedding.")
     try:
-        if not request.files:
-            raise HTTPException(
-                status_code=400,
-                detail="No files provided for embedding.",
-            )
-
-        # 1. Chunk all files
-        all_chunks = []
-        for f in request.files:
-            chunks = chunk_code(
-                content=f.content,
-                path=f.path,
-                language=f.language,
-            )
-            all_chunks.extend(chunks)
-
-        if not all_chunks:
-            raise HTTPException(
-                status_code=400,
-                detail="No valid code chunks could be extracted.",
-            )
-
-        logger.info(
-            f"Generated {len(all_chunks)} chunks from "
-            f"{len(request.files)} files for project {request.project_id}"
-        )
-
-        # 2. Generate embeddings
-        embeddings = generate_embeddings(all_chunks)
-
-        # 3. Store in FAISS
-        stored = store_embeddings(
-            project_id=request.project_id,
-            chunks=all_chunks,
-            embeddings=embeddings,
-        )
-
-        return EmbedResponse(
-            chunksProcessed=stored,
-            projectId=request.project_id,
-            message=f"Successfully embedded {stored} chunks from {len(request.files)} files.",
-        )
-
-    except HTTPException:
-        raise
+        result = rebuild_index(request.project_id, _files(request.files))
     except Exception as e:
         logger.error(f"Embedding failed: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=500,
-            detail=f"Embedding failed: {str(e)}",
-        )
+        raise HTTPException(status_code=500, detail=f"Embedding failed: {e}")
+
+    if result["total_chunks"] == 0:
+        # The (empty) index stays: later updates can add code to it
+        raise HTTPException(status_code=400, detail="No valid code chunks could be extracted.")
+    return _response(request.project_id, result)
+
+
+@router.post("/embed/plan", response_model=EmbedPlanResponse)
+def embed_plan(request: EmbedPlanRequest):
+    """Tell the caller which files changed since the index was built."""
+    manifest = {f.path: f.hash for f in request.files}
+    if len(manifest) != len(request.files):
+        raise HTTPException(status_code=400, detail="Duplicate file paths in the manifest.")
+    try:
+        return plan_update(request.project_id, manifest)
+    except Exception as e:
+        logger.error(f"Embed plan failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Embed plan failed: {e}")
+
+
+@router.post("/embed/update", response_model=EmbedResponse)
+def embed_update(request: EmbedUpdateRequest):
+    """
+    Re-embed only the given files and remove deleted ones.
+
+    404 if the project has no index, 409 if the index must be rebuilt with
+    POST /embed (older format, or the embedding settings changed).
+    """
+    paths = [f.path for f in request.files]
+    if len(set(paths)) != len(paths) or set(paths) & set(request.deleted):
+        raise HTTPException(status_code=400, detail="Each path may appear only once.")
+    try:
+        result = update_index(request.project_id, _files(request.files), request.deleted)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except IndexOutOfDate as e:
+        raise HTTPException(status_code=409, detail=f"Full re-index needed: {e}.")
+    except Exception as e:
+        logger.error(f"Embed update failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Embed update failed: {e}")
+    return _response(request.project_id, result)
 
 
 @router.delete("/embed/{project_id}")
