@@ -5,6 +5,7 @@ import { chatAPI, projectsAPI } from '../services/api';
 import { useAuth } from '../context/useAuth';
 import { SERVER_URL } from '../config';
 import Markdown from '../components/Markdown';
+import CodePeek from '../components/CodePeek';
 import { SourceList, StreamingCursor } from '../components/project/AskTab';
 import type { ChatMessage, ChatSource, CodeLocation } from '../types';
 
@@ -38,6 +39,9 @@ export default function ChatPage() {
   const [streams, setStreams] = useState<AiStream[]>([]);
   const [removed, setRemoved] = useState(false);
   const [notice, setNotice] = useState('');
+  // The citation open beside the chat, if any
+  const [peek, setPeek] = useState<CodeLocation | null>(null);
+  const closePeek = useCallback(() => setPeek(null), []);
   const socketRef = useRef<Socket | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -213,6 +217,8 @@ export default function ChatPage() {
         </div>
       </div>
 
+      <div className="flex-1 min-h-0 flex">
+      <div className="flex-1 min-w-0 flex flex-col">
       {/* Messages */}
       <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
         {loading ? (
@@ -281,11 +287,11 @@ export default function ChatPage() {
                     )}
                     {isAI ? (
                       <>
-                        <Markdown onCitation={(path, startLine, endLine) => openInProject({ path, startLine, endLine })}>
+                        <Markdown onCitation={(path, startLine, endLine) => setPeek({ path, startLine, endLine })}>
                           {text}
                         </Markdown>
                         {msg.metadata?.sources && msg.metadata.sources.length > 0 && (
-                          <SourceList sources={msg.metadata.sources} onOpen={openInProject} />
+                          <SourceList sources={msg.metadata.sources} onOpen={setPeek} />
                         )}
                       </>
                     ) : (
@@ -312,7 +318,7 @@ export default function ChatPage() {
                   <span className="text-xs font-medium text-gray-400">AI Assistant</span>
                 </div>
                 <div className="rounded-2xl rounded-bl-md px-4 py-2.5 bg-emerald-500/10 border border-emerald-500/20 text-gray-200">
-                  <Markdown onCitation={(path, startLine, endLine) => openInProject({ path, startLine, endLine })}>
+                  <Markdown onCitation={(path, startLine, endLine) => setPeek({ path, startLine, endLine })}>
                     {s.content}
                   </Markdown>
                   <StreamingCursor />
@@ -381,6 +387,15 @@ export default function ChatPage() {
             </svg>
           </button>
         </form>
+      </div>
+      </div>
+
+      {peek && projectId && (
+        // Beside the chat on wide screens; over it on narrow ones
+        <div className="fixed inset-0 z-40 bg-black/70 p-3 pt-20 lg:static lg:z-auto lg:bg-transparent lg:pt-3 lg:w-1/2 lg:max-w-3xl lg:border-l lg:border-gray-800 min-h-0">
+          <CodePeek projectId={projectId} location={peek} onClose={closePeek} onOpenInFiles={openInProject} />
+        </div>
+      )}
       </div>
     </div>
   );

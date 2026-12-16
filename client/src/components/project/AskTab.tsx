@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Markdown from '../Markdown';
+import CodePeek from '../CodePeek';
 import { aiAPI } from '../../services/api';
 import { errorMessage, type AskSource, type CodeLocation } from '../../types';
 
@@ -35,6 +36,9 @@ export default function AskTab({ projectId, embedded, onEmbedNeeded, onOpen }: P
   const [input, setInput] = useState('');
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState('');
+  // The citation open beside the answers, if any
+  const [peek, setPeek] = useState<CodeLocation | null>(null);
+  const closePeek = useCallback(() => setPeek(null), []);
   const endRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -130,13 +134,14 @@ export default function AskTab({ projectId, embedded, onEmbedNeeded, onOpen }: P
   }
 
   return (
-    <div className="card !p-0 flex flex-col h-[72vh]">
+    <div className={`grid gap-4 h-[72vh] ${peek ? 'lg:grid-cols-2' : ''}`}>
+    <div className="card !p-0 flex flex-col h-full min-h-0">
       <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
         {turns.length === 0 && (
           <div className="text-center pt-8">
             <div className="text-4xl mb-3 opacity-40">💬</div>
             <h2 className="text-lg font-semibold text-gray-300 mb-1">Ask Claude about this codebase</h2>
-            <p className="text-sm text-gray-500 mb-6">Answers cite the files and lines they're based on. Click a citation to open it.</p>
+            <p className="text-sm text-gray-500 mb-6">Answers cite the files and lines they're based on. Click a citation to see the code beside the answer.</p>
             <div className="flex flex-wrap justify-center gap-2 max-w-2xl mx-auto">
               {SUGGESTIONS.map((s) => (
                 <button key={s} onClick={() => ask(s)} className="text-sm text-gray-300 bg-surface-700/60 hover:bg-surface-700 border border-gray-700 rounded-full px-3 py-1.5 transition-colors">
@@ -168,12 +173,12 @@ export default function AskTab({ projectId, embedded, onEmbedNeeded, onOpen }: P
             <div key={i} className="flex gap-3">
               <div className="w-7 h-7 shrink-0 rounded-full bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center text-xs">🤖</div>
               <div className="min-w-0 flex-1">
-                <Markdown onCitation={(path, startLine, endLine) => onOpen({ path, startLine, endLine })}>
+                <Markdown onCitation={(path, startLine, endLine) => setPeek({ path, startLine, endLine })}>
                   {turn.content}
                 </Markdown>
                 {turn.streaming && <StreamingCursor />}
                 {!turn.streaming && turn.sources && turn.sources.length > 0 && (
-                  <SourceList sources={turn.sources} onOpen={onOpen} />
+                  <SourceList sources={turn.sources} onOpen={setPeek} />
                 )}
               </div>
             </div>
@@ -224,6 +229,14 @@ export default function AskTab({ projectId, embedded, onEmbedNeeded, onOpen }: P
           </button>
         )}
       </form>
+    </div>
+
+    {peek && (
+      // Beside the answers on wide screens; over them on narrow ones
+      <div className="fixed inset-0 z-40 bg-black/70 p-3 lg:static lg:inset-auto lg:z-auto lg:bg-transparent lg:p-0 min-h-0">
+        <CodePeek projectId={projectId} location={peek} onClose={closePeek} onOpenInFiles={onOpen} />
+      </div>
+    )}
     </div>
   );
 }
