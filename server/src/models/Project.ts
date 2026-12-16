@@ -20,6 +20,8 @@ export interface IProject extends Document {
   members: IProjectMember[];
   language: string;
   repoUrl?: string;
+  /** Branch, tag or commit imported from repoUrl */
+  repoRef?: string;
   storagePath?: string;
   uploadedZip?: string;
   status: "active" | "archived" | "processing";
@@ -77,6 +79,11 @@ const projectSchema = new Schema<IProject>(
     repoUrl: {
       type: String,
       trim: true,
+    },
+    repoRef: {
+      type: String,
+      trim: true,
+      maxlength: 200,
     },
     storagePath: {
       type: String,

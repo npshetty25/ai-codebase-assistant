@@ -95,14 +95,38 @@ export function safeJoin(extractDir: string, entryName: string): string | null {
 }
 
 /**
+ * The single top-level folder every entry is inside (e.g. GitHub's
+ * "owner-repo-1a2b3c/"), or null if entries don't share one.
+ */
+export function commonRootFolder(entryNames: string[]): string | null {
+  const names = entryNames.map((n) => n.replace(/\\/g, "/")).filter(Boolean);
+  if (names.length === 0) return null;
+  const first = names[0].split("/")[0];
+  if (!first) return null;
+  const prefix = `${first}/`;
+  return names.every((n) => n.startsWith(prefix) || n === first) ? prefix : null;
+}
+
+/**
  * Extract a zip file to a target directory, preserving folder structure.
  * Returns the extracted file records to store in MongoDB.
+ *
+ * With stripRootFolder, a single top-level folder wrapping everything is
+ * removed from paths (GitHub archives put the whole repo inside one).
  */
-export function extractZip(zipPath: string, extractDir: string): ExtractedFile[] {
+export function extractZip(
+  zipPath: string,
+  extractDir: string,
+  options: { stripRootFolder?: boolean } = {}
+): ExtractedFile[] {
   const zip = new AdmZip(zipPath);
   const entries = zip.getEntries();
   const extractedFiles: ExtractedFile[] = [];
   let totalBytes = 0;
+
+  const root = options.stripRootFolder
+    ? commonRootFolder(entries.map((e) => e.entryName))
+    : null;
 
   if (!fs.existsSync(extractDir)) {
     fs.mkdirSync(extractDir, { recursive: true });
@@ -110,7 +134,10 @@ export function extractZip(zipPath: string, extractDir: string): ExtractedFile[]
 
   for (const entry of entries) {
     if (entry.isDirectory) continue;
-    if (shouldSkip(entry.entryName)) continue;
+    const normalized = entry.entryName.replace(/\\/g, "/");
+    const entryPath = root && normalized.startsWith(root) ? normalized.slice(root.length) : normalized;
+    if (!entryPath) continue;
+    if (shouldSkip(entryPath)) continue;
     if (SECRET_FILE.test(entry.name)) continue;
 
     const ext = path.extname(entry.name).toLowerCase();
@@ -119,7 +146,7 @@ export function extractZip(zipPath: string, extractDir: string): ExtractedFile[]
     // header.size is the declared uncompressed size
     if (entry.header.size > MAX_FILE_BYTES) continue;
 
-    const fullPath = safeJoin(extractDir, entry.entryName);
+    const fullPath = safeJoin(extractDir, entryPath);
     if (!fullPath) {
       throw new Error(`Archive contains an unsafe path: ${entry.entryName}`);
     }
@@ -142,7 +169,7 @@ export function extractZip(zipPath: string, extractDir: string): ExtractedFile[]
 
     extractedFiles.push({
       filename: entry.name,
-      path: entry.entryName.replace(/\\/g, "/"),
+      path: entryPath,
       content,
       language: detectLanguage(entry.name),
       sizeBytes: data.length,

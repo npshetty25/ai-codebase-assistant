@@ -2,14 +2,19 @@ import { Request, Response } from "express";
 import path from "path";
 import fs from "fs";
 import crypto from "crypto";
-import { Project, ProjectFile } from "../models";
+import { Types } from "mongoose";
 import { ApiError, asyncHandler } from "../utils";
-import { extractZip, cleanupExtraction } from "../services";
+import {
+  importZipAsProject,
+  importResponse,
+  parseGitHubUrl,
+  validateRef,
+  fetchRepoInfo,
+  downloadRepoZip,
+} from "../services";
 import { UPLOAD_DIR } from "../middlewares/upload";
 
-const removeFile = (p: string) => {
-  if (fs.existsSync(p)) fs.unlinkSync(p);
-};
+const cleanName = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 
 // ─── Upload Codebase (Zip) ───────────────────────────────────
 export const uploadCodebase = asyncHandler(
@@ -19,87 +24,70 @@ export const uploadCodebase = asyncHandler(
     }
     const zipPath = req.file.path;
 
-    const { name, description, language } = req.body;
-    if (!name || !String(name).trim()) {
-      removeFile(zipPath);
+    const name = cleanName(req.body.name);
+    if (!name) {
+      fs.rmSync(zipPath, { force: true });
       throw ApiError.badRequest("Project name is required.");
     }
 
-    const projectDir = path.join(UPLOAD_DIR, `project-${Date.now()}-${crypto.randomUUID()}`);
-    let projectId: unknown = null;
+    const { project, files } = await importZipAsProject({
+      zipPath,
+      uploadDir: UPLOAD_DIR,
+      ownerId: req.user!._id as Types.ObjectId,
+      name,
+      description: req.body.description,
+      language: req.body.language,
+      uploadedZip: req.file.filename,
+    });
 
+    res.status(201).json({
+      success: true,
+      message: `Codebase uploaded successfully. ${files.length} files extracted.`,
+      data: importResponse(project, files),
+    });
+  }
+);
+
+// ─── Import a public GitHub repository ───────────────────────
+// Body: { repoUrl, branch?, name?, description? }
+// Downloads the repo's zip archive (max 50 MB) and imports it exactly like
+// an uploaded zip, with the same safety checks and limits.
+export const importFromGitHub = asyncHandler(
+  async (req: Request, res: Response): Promise<void> => {
+    const parsed = parseGitHubUrl(req.body.repoUrl);
+    const branch = cleanName(req.body.branch);
+    const requestedRef = branch ? validateRef(branch) : parsed.ref;
+
+    const info = await fetchRepoInfo(parsed.owner, parsed.repo);
+    const ref = requestedRef || info.defaultBranch;
+
+    const zipName = `github-${Date.now()}-${crypto.randomUUID()}.zip`;
+    const zipPath = path.join(UPLOAD_DIR, zipName);
     try {
-      let extractedFiles;
-      try {
-        extractedFiles = extractZip(zipPath, projectDir);
-      } catch (err: any) {
-        throw ApiError.badRequest(err.message || "Could not read the zip file.");
-      }
-
-      if (extractedFiles.length === 0) {
-        throw ApiError.badRequest("No source code files found in the uploaded archive.");
-      }
-
-      const totalLines = extractedFiles.reduce((sum, f) => sum + f.content.split("\n").length, 0);
-
-      // Primary language = most common one, ignoring docs/config files
-      const ignore = new Set(["plaintext", "markdown", "json", "yaml"]);
-      const langCounts: Record<string, number> = {};
-      for (const f of extractedFiles) {
-        if (!ignore.has(f.language)) {
-          langCounts[f.language] = (langCounts[f.language] || 0) + 1;
-        }
-      }
-      const primaryLang =
-        language ||
-        Object.entries(langCounts).sort((a, b) => b[1] - a[1])[0]?.[0] ||
-        "plaintext";
-
-      const project = await Project.create({
-        name: String(name).trim(),
-        description: description || "",
-        language: primaryLang,
-        owner: req.user!._id,
-        storagePath: projectDir,
-        uploadedZip: req.file.filename,
-        status: "active",
-        metadata: { totalFiles: extractedFiles.length, totalLines },
-      });
-      projectId = project._id;
-
-      await ProjectFile.insertMany(
-        extractedFiles.map((f) => ({ ...f, project: project._id })),
-        { ordered: false }
-      );
-
-      removeFile(zipPath); // extracted content is kept for the C++ analyzer
-
-      res.status(201).json({
-        success: true,
-        message: `Codebase uploaded successfully. ${extractedFiles.length} files extracted.`,
-        data: {
-          projectId: project._id,
-          name: project.name,
-          language: primaryLang,
-          metadata: project.metadata,
-          fileTree: extractedFiles.map((f) => ({
-            path: f.path,
-            language: f.language,
-            sizeBytes: f.sizeBytes,
-          })),
-        },
-      });
+      await downloadRepoZip(info.owner, info.repo, ref, zipPath);
     } catch (error) {
-      // Roll back everything this request created
-      cleanupExtraction(projectDir);
-      removeFile(zipPath);
-      if (projectId) {
-        await Promise.all([
-          ProjectFile.deleteMany({ project: projectId }),
-          Project.deleteOne({ _id: projectId }),
-        ]);
-      }
+      fs.rmSync(zipPath, { force: true });
       throw error;
     }
+
+    const name = (cleanName(req.body.name) || info.repo).slice(0, 100);
+    const description = (cleanName(req.body.description) || info.description).slice(0, 500);
+
+    const { project, files } = await importZipAsProject({
+      zipPath,
+      uploadDir: UPLOAD_DIR,
+      ownerId: req.user!._id as Types.ObjectId,
+      name,
+      description,
+      repoUrl: info.htmlUrl,
+      repoRef: ref,
+      stripRootFolder: true,
+    });
+
+    res.status(201).json({
+      success: true,
+      message: `Imported ${info.fullName}@${ref}. ${files.length} files extracted.`,
+      data: importResponse(project, files),
+    });
   }
 );
