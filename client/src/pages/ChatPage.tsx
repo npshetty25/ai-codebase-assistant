@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { io, Socket } from 'socket.io-client';
 import { chatAPI, projectsAPI } from '../services/api';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/useAuth';
 import { SERVER_URL } from '../config';
 import Markdown from '../components/Markdown';
 import { SourceList, StreamingCursor } from '../components/project/AskTab';
