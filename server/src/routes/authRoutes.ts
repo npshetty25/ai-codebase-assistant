@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { register, login, getMe } from "../controllers";
+import { register, login, getMe, logout } from "../controllers";
 import { authenticate, rateLimit } from "../middlewares";
 
 const router = Router();
@@ -31,5 +31,12 @@ router.post("/login", authLimiter, login);
  * @access  Private
  */
 router.get("/me", authenticate, getMe);
+
+/**
+ * @route   POST /api/auth/logout
+ * @desc    Clear the auth cookie
+ * @access  Public
+ */
+router.post("/logout", logout);
 
 export default router;

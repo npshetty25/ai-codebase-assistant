@@ -1,7 +1,8 @@
 import { Server as SocketIOServer, Socket } from "socket.io";
 import { Types } from "mongoose";
 import { ChatMessage, ChatSource, User, MAX_USER_MESSAGE_CHARS, MAX_AI_MESSAGE_CHARS } from "../models";
-import { verifyToken, ApiError } from "../utils";
+import { verifyToken, ApiError, tokenFromHeaders } from "../utils";
+import { env } from "../config";
 import { getAccessibleProject, streamProjectQuestion, AskHistoryTurn } from "../services";
 import { sanitizeMetadata } from "../controllers/chatController";
 import { batchDeltas } from "./batchDeltas";
@@ -96,6 +97,10 @@ async function loadHistory(projectId: Types.ObjectId, excludeId: Types.ObjectId)
 
 const NO_ACCESS = "You don't have access to this project.";
 
+const ALLOWED_ORIGINS = env.CLIENT_URL.split(",").map((o) => o.trim()).filter(Boolean);
+export const allowedOrigin = (origin: string | undefined) =>
+  Boolean(origin && ALLOWED_ORIGINS.includes(origin));
+
 let ioRef: SocketIOServer | null = null;
 
 /**
@@ -129,9 +134,17 @@ export function registerChatHandlers(io: SocketIOServer): void {
   // ─── Authentication Middleware ───────────────────────────
   io.use(async (socket, next) => {
     try {
-      const token = socket.handshake.auth.token;
+      // Explicit token (API clients), else the browser's auth cookie
+      const explicit = typeof socket.handshake.auth?.token === "string" ? socket.handshake.auth.token : "";
+      const fromCookie = tokenFromHeaders({ cookie: socket.handshake.headers.cookie });
+      const token = explicit || fromCookie?.token;
       if (!token) {
         return next(new Error("Authentication required."));
+      }
+      // Browsers attach cookies to WebSocket handshakes from any site and
+      // CORS doesn't apply to them, so cookie logins must come from our client.
+      if (!explicit && !allowedOrigin(socket.handshake.headers.origin)) {
+        return next(new Error("Origin not allowed."));
       }
 
       const decoded = verifyToken(token);

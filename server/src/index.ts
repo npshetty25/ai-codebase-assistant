@@ -20,6 +20,7 @@ const io = new SocketIOServer(server, {
   cors: {
     origin: allowedOrigins,
     methods: ["GET", "POST"],
+    credentials: true, // the auth cookie
   },
   maxHttpBufferSize: 1e7, // 10MB max payload for socket messages
 });

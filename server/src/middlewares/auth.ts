@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from "express";
-import { verifyToken, ApiError } from "../utils";
+import { verifyToken, ApiError, tokenFromHeaders, CSRF_HEADER } from "../utils";
 import { User, IUser } from "../models";
 
 // Extend Express Request to carry authenticated user
@@ -11,10 +11,17 @@ declare global {
   }
 }
 
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
 /**
  * Authentication middleware.
- * Extracts Bearer token from Authorization header, verifies it,
- * and attaches the user document to req.user.
+ * Takes the JWT from the Authorization header (Bearer) or the auth cookie,
+ * verifies it, and attaches the user document to req.user.
+ *
+ * Cookies are sent by the browser automatically, so a cookie-authenticated
+ * request that changes something must also carry X-Requested-With. Other
+ * sites can't add that header without a CORS preflight, which only allowed
+ * origins pass (CSRF protection on top of SameSite).
  */
 export const authenticate = async (
   req: Request,
@@ -22,14 +29,20 @@ export const authenticate = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    const authHeader = req.headers.authorization;
-
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    const found = tokenFromHeaders(req.headers);
+    if (!found) {
       throw ApiError.unauthorized("Access denied. No token provided.");
     }
+    if (found.via === "cookie" && !SAFE_METHODS.has(req.method) && !req.headers[CSRF_HEADER]) {
+      throw ApiError.forbidden("Missing X-Requested-With header.");
+    }
 
-    const token = authHeader.split(" ")[1];
-    const decoded = verifyToken(token);
+    let decoded;
+    try {
+      decoded = verifyToken(found.token);
+    } catch {
+      throw ApiError.unauthorized("Your session has expired. Please sign in again.");
+    }
 
     const user = await User.findById(decoded.id).select("-password");
     if (!user) {

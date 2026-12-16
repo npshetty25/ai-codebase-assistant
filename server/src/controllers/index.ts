@@ -1,4 +1,4 @@
-export { register, login, getMe } from "./authController";
+export { register, login, getMe, logout } from "./authController";
 export {
   createProject,
   getProjects,
