@@ -25,6 +25,12 @@ const SKIP_PATTERNS = [
 // Never import secrets files, even if they look like text
 const SECRET_FILE = /^\.env(\..*)?$/i;
 
+// Git LFS keeps large files outside the repo; archives contain small text
+// "pointer" files instead of the real content, which are useless to index.
+const LFS_POINTER = "version https://git-lfs.github.com/spec/";
+const isLfsPointer = (data: Buffer) =>
+  data.length < 1024 && data.subarray(0, LFS_POINTER.length).toString("utf8") === LFS_POINTER;
+
 const MAX_FILE_BYTES = 1 * 1024 * 1024; // skip single files over 1 MB
 const MAX_TOTAL_BYTES = 200 * 1024 * 1024; // refuse archives that expand past 200 MB
 const MAX_FILES = 5000;
@@ -155,6 +161,7 @@ export function extractZip(
     const data = entry.getData();
     // Check the real size too: the header can lie
     if (data.length > MAX_FILE_BYTES) continue;
+    if (isLfsPointer(data)) continue;
 
     totalBytes += data.length;
     if (totalBytes > MAX_TOTAL_BYTES) {

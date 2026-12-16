@@ -73,3 +73,18 @@ describe("extractZip", () => {
     expect(fs.existsSync(path.join(tmp, "escaped.ts"))).toBe(false);
   });
 });
+
+describe("extractZip and Git LFS", () => {
+  it("skips LFS pointer files but keeps real code", () => {
+    const pointer =
+      "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n";
+    const files = extractZip(makeZip({ "data/model.json": pointer, "src/app.ts": "export const a = 1;\n" }), path.join(tmp, "out"));
+    expect(files.map((f) => f.path)).toEqual(["src/app.ts"]);
+  });
+
+  it("keeps files that merely mention LFS", () => {
+    const doc = "# Notes\nversion https://git-lfs.github.com/spec/v1 is used for assets\n";
+    const files = extractZip(makeZip({ "docs/notes.md": "Intro\n" + doc }), path.join(tmp, "out"));
+    expect(files).toHaveLength(1);
+  });
+});
