@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { aiAPI, projectsAPI, uploadAPI } from '../../services/api';
 import { errorMessage, type Project, type SyncSummary } from '../../types';
+import { forgetProjectFiles } from '../../hooks/useProjectFile';
 
 interface Props {
   project: Project;
@@ -22,7 +23,10 @@ export default function UpdateCodebase({ project, onUpdated }: Props) {
   const [error, setError] = useState('');
   const github = isGitHub(project);
 
-  const reload = async () => onUpdated((await projectsAPI.get(project._id)).data.data.project);
+  const reload = async () => {
+    forgetProjectFiles(project._id); // files may have changed
+    onUpdated((await projectsAPI.get(project._id)).data.data.project);
+  };
 
   const run = async (update: () => Promise<{ data: { message: string; data: SyncSummary } }>) => {
     setBusy('files');
