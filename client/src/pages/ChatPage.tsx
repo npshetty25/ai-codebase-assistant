@@ -25,7 +25,7 @@ const AI_PREFIX = /^@ai\b\s*/i;
 export default function ChatPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
-  const { token, user } = useAuth();
+  const { user } = useAuth();
   const [projectName, setProjectName] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -63,9 +63,10 @@ export default function ChatPage() {
 
   // Socket.io connection
   useEffect(() => {
-    if (!projectId || !token) return;
+    if (!projectId || !user) return;
 
-    const socket = io(SERVER_URL, { auth: { token } });
+    // The auth cookie is sent with the handshake
+    const socket = io(SERVER_URL, { withCredentials: true });
     socketRef.current = socket;
 
     const systemMessage = (content: string) =>
@@ -150,7 +151,7 @@ export default function ChatPage() {
       socket.emit('chat:leave', projectId);
       socket.disconnect();
     };
-  }, [projectId, token]);
+  }, [projectId, user]);
 
   const handleSend = (e: React.FormEvent) => {
     e.preventDefault();

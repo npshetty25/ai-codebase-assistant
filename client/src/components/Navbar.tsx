@@ -6,8 +6,8 @@ export default function Navbar() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    await logout().catch(() => undefined); // signed out locally even if the request fails
     navigate('/login');
   };
 

@@ -3,26 +3,21 @@ import { API_BASE } from '../config';
 import { readSseJson } from '../lib/sse';
 import type { AskStreamEvent, MemberRole } from '../types';
 
+// The session is an httpOnly cookie, sent because of withCredentials.
+// X-Requested-With is required by the server on cookie-authenticated writes
+// (other sites can't add it without passing CORS), as CSRF protection.
+const CSRF_HEADERS = { 'X-Requested-With': 'XMLHttpRequest' };
+
 const api = axios.create({
   baseURL: API_BASE,
   timeout: 30000,
-  headers: { 'Content-Type': 'application/json' },
-});
-
-// ─── Interceptor: Attach JWT token ──────────────────────────
-api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('token');
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
+  withCredentials: true,
+  headers: { 'Content-Type': 'application/json', ...CSRF_HEADERS },
 });
 
 // ─── Interceptor: Handle 401 ────────────────────────────────
 function signOutToLogin() {
-  localStorage.removeItem('token');
-  localStorage.removeItem('user');
-  window.location.href = '/login';
+  if (window.location.pathname !== '/login') window.location.href = '/login';
 }
 
 api.interceptors.response.use(
@@ -48,13 +43,13 @@ async function postStream<T>(
   onEvent: (event: T) => void,
   signal?: AbortSignal
 ): Promise<void> {
-  const token = localStorage.getItem('token');
   const res = await fetch(`${API_BASE}${path}`, {
     method: 'POST',
+    credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
       Accept: 'text/event-stream',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...CSRF_HEADERS,
     },
     body: JSON.stringify(body),
     signal,
@@ -83,6 +78,7 @@ export const authAPI = {
   login: (data: { email: string; password: string }) =>
     api.post('/auth/login', data),
   getMe: () => api.get('/auth/me'),
+  logout: () => api.post('/auth/logout'),
 };
 
 // ─── Projects ───────────────────────────────────────────────

@@ -2,56 +2,46 @@ import { useState, useEffect, type ReactNode } from 'react';
 import { authAPI } from '../services/api';
 import { AuthContext, type User } from './auth';
 
+/**
+ * The session lives in an httpOnly cookie set by the server, so scripts never
+ * see the token. On load we ask the server who we are.
+ */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(localStorage.getItem('token'));
   const [isLoading, setIsLoading] = useState(true);
 
-  // Hydrate user on mount if a token was saved
   useEffect(() => {
-    const init = async () => {
-      if (localStorage.getItem('token')) {
-        try {
-          const res = await authAPI.getMe();
-          setUser(res.data.data.user);
-        } catch {
-          localStorage.removeItem('token');
-          localStorage.removeItem('user');
-          setToken(null);
-        }
-      }
-      setIsLoading(false);
-    };
-    init();
+    // Older versions kept the token in localStorage; don't leave it there
+    localStorage.removeItem('token');
+    localStorage.removeItem('user');
+
+    authAPI
+      .getMe()
+      .then((res) => setUser(res.data.data.user))
+      .catch(() => setUser(null))
+      .finally(() => setIsLoading(false));
   }, []);
 
   const login = async (email: string, password: string) => {
     const res = await authAPI.login({ email, password });
-    const { user: userData, token: newToken } = res.data.data;
-    setUser(userData);
-    setToken(newToken);
-    localStorage.setItem('token', newToken);
-    localStorage.setItem('user', JSON.stringify(userData));
+    setUser(res.data.data.user);
   };
 
   const register = async (name: string, email: string, password: string) => {
     const res = await authAPI.register({ name, email, password });
-    const { user: userData, token: newToken } = res.data.data;
-    setUser(userData);
-    setToken(newToken);
-    localStorage.setItem('token', newToken);
-    localStorage.setItem('user', JSON.stringify(userData));
+    setUser(res.data.data.user);
   };
 
-  const logout = () => {
-    setUser(null);
-    setToken(null);
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
+  const logout = async () => {
+    try {
+      await authAPI.logout();
+    } finally {
+      setUser(null);
+    }
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, isLoading, login, register, logout }}>
+    <AuthContext.Provider value={{ user, isLoading, login, register, logout }}>
       {children}
     </AuthContext.Provider>
   );
