@@ -15,7 +15,7 @@ Upload a codebase as a `.zip`, browse it, search it in plain English, and ask Cl
 - **🐙 GitHub import**: paste a public repo link (optionally a branch or tag). The repo's zip is downloaded (max 50 MB) and goes through the same checks as an upload.
 - **📁 Browse**: folder tree with filter, syntax-highlighted viewer with line numbers, deep links to `?file=…&lines=…`.
 - **🤖 Ask AI**: retrieval-augmented Q&A with Claude. Answers stream in as they're written, cite `path:start-end`, and each citation opens the code.
-- **🔍 Semantic search**: natural-language search over code using sentence-transformers and FAISS.
+- **🔍 Semantic search**: natural-language search over code using sentence-transformers and FAISS. Re-indexing embeds only files that were added, changed or deleted (tracked by content hash), and the project shows "Index outdated" when files changed since.
 - **📊 Analysis**: language breakdown and size metrics, saved with the project.
 - **🧪 Code quality**: a native C++ analyzer flags unused variables, long functions and complex files.
 - **💬 Team chat**: real-time Socket.io rooms per project. Tick **Ask AI**, or start a message with `@ai`, and Claude's answer streams into the room for everyone.
@@ -117,7 +117,7 @@ All routes are under `/api` and need `Authorization: Bearer <jwt>` except regist
 | `GET` | `/invites` | Pending invites for your email |
 | `POST` | `/invites/:inviteId/accept`, `/invites/:inviteId/decline` | Answer an invite |
 | `POST` | `/ask/:id/analyze` | Language and size summary (editor) |
-| `POST` | `/ask/:id/embed` | Build the search index (editor) |
+| `POST` | `/ask/:id/embed` | Build or update the search index (editor). Re-embeds only changed files; `{ "full": true }` rebuilds it |
 | `POST` | `/ask/:id/query` | Semantic search `{ query, topK }` |
 | `POST` | `/ask/:id/question` | Ask Claude `{ question, history? }`, whole answer at once |
 | `POST` | `/ask/:id/question/stream` | Same body; Server-Sent Events, see below |
@@ -148,7 +148,7 @@ Invites are addressed to an email; nothing is mailed. The invite appears on the 
 | `CLAUDE_MODEL` | ai-service | `claude-opus-5-5` | |
 | `CLAUDE_EFFORT` | ai-service | `medium` | `low` … `max`: higher is more thorough but slower and costlier |
 | `AI_SERVICE_TOKEN` | server + ai-service | empty | Shared secret. Set it everywhere except quick local tests |
-| `CHUNK_SIZE` / `CHUNK_OVERLAP` | ai-service | `40` / `8` | Lines per search chunk. Re-index projects after changing |
+| `CHUNK_SIZE` / `CHUNK_OVERLAP` | ai-service | `40` / `8` | Lines per search chunk. Changing these (or `EMBEDDING_MODEL`) makes the next embed of each project a full rebuild |
 | `JWT_SECRET`, `MONGO_URI` | server | none | Required |
 | `CLIENT_URL` | server | `http://localhost:5173` | Comma-separate several origins |
 | `GITHUB_TOKEN` | server | empty | Optional. Raises GitHub's limit for imports from 60 to 5000 requests/hour; no scopes needed |
