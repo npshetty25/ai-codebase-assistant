@@ -40,6 +40,23 @@ export type MemberRole = Exclude<ProjectRole, 'owner'>;
 
 export const canEdit = (role?: ProjectRole) => role === 'owner' || role === 'editor';
 
+/** Files changed after the last embed: search and Ask AI may miss the changes. */
+export const isIndexOutdated = (m: { embeddedAt?: string; filesChangedAt?: string }) =>
+  Boolean(m.embeddedAt && m.filesChangedAt && new Date(m.filesChangedAt) > new Date(m.embeddedAt));
+
+/** Response data of POST /ask/:projectId/embed */
+export interface EmbedResult {
+  message: string;
+  /** True if the whole index was rebuilt, false if only changed files were */
+  full: boolean;
+  filesIndexed: number;
+  filesRemoved: number;
+  chunksAdded: number;
+  chunksRemoved: number;
+  totalChunks: number;
+  embeddedAt: string;
+}
+
 export interface UserSummary {
   id: string;
   name: string;
@@ -79,6 +96,8 @@ export interface Project {
     lastAnalyzed?: string;
     embeddedAt?: string;
     embeddedChunks?: number;
+    /** Last time files were added or replaced */
+    filesChangedAt?: string;
   };
   analysis?: Analysis;
   uploadedZip?: string;

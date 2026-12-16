@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { projectsAPI } from '../services/api';
-import { canEdit, type Analysis, type CodeLocation, type Project } from '../types';
+import { canEdit, isIndexOutdated, type Analysis, type CodeLocation, type Project } from '../types';
 import FilesTab from '../components/project/FilesTab';
 import AskTab from '../components/project/AskTab';
 import SearchTab from '../components/project/SearchTab';
@@ -92,6 +92,7 @@ export default function ProjectViewPage() {
   }
 
   const embedded = Boolean(project.metadata.embeddedAt);
+  const outdated = isIndexOutdated(project.metadata);
   const role = project.role ?? 'owner';
   const editor = canEdit(role);
 
@@ -128,9 +129,15 @@ export default function ProjectViewPage() {
                   {project.repoRef ? `@${project.repoRef}` : ''}
                 </a>
               )}
-              <span className={embedded ? 'text-emerald-400' : 'text-yellow-500'}>
-                {embedded ? '● Indexed for AI' : '○ Not indexed yet'}
-              </span>
+              {outdated ? (
+                <span className="text-amber-400" title="Files changed since the last index. Update it on the Search tab.">
+                  ◐ Index outdated
+                </span>
+              ) : (
+                <span className={embedded ? 'text-emerald-400' : 'text-yellow-500'}>
+                  {embedded ? '● Indexed for AI' : '○ Not indexed yet'}
+                </span>
+              )}
               {role !== 'owner' && (
                 <span className="bg-emerald-500/15 text-emerald-400 px-2.5 py-0.5 rounded-full text-xs" title="Your role in this shared project">
                   you're a {role}
@@ -177,6 +184,7 @@ export default function ProjectViewPage() {
           projectId={id}
           embeddedAt={project.metadata.embeddedAt}
           embeddedChunks={project.metadata.embeddedChunks}
+          outdated={outdated}
           onEmbedded={(embeddedAt, chunks) =>
             patchProject((p) => ({
               ...p,

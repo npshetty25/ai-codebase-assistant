@@ -112,8 +112,9 @@ export const uploadAPI = {
 export const aiAPI = {
   analyze: (projectId: string) =>
     api.post(`/ask/${projectId}/analyze`, {}, { timeout: 120000 }),
-  embed: (projectId: string) =>
-    api.post(`/ask/${projectId}/embed`, {}, { timeout: 600000 }),
+  /** Re-embeds only changed files; full rebuilds the whole index. */
+  embed: (projectId: string, opts: { full?: boolean } = {}) =>
+    api.post(`/ask/${projectId}/embed`, opts.full ? { full: true } : {}, { timeout: 600000 }),
   query: (projectId: string, query: string, topK = 8) =>
     api.post(`/ask/${projectId}/query`, { query, topK }),
   question: (
