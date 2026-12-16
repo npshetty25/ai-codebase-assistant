@@ -44,6 +44,17 @@ export const canEdit = (role?: ProjectRole) => role === 'owner' || role === 'edi
 export const isIndexOutdated = (m: { embeddedAt?: string; filesChangedAt?: string }) =>
   Boolean(m.embeddedAt && m.filesChangedAt && new Date(m.filesChangedAt) > new Date(m.embeddedAt));
 
+/** Response data of the "new version" and "sync from GitHub" uploads */
+export interface SyncSummary {
+  added: number;
+  changed: number;
+  removed: number;
+  unchanged: number;
+  /** Up to 50 paths per group */
+  paths: { added: string[]; changed: string[]; removed: string[] };
+  repoRef?: string;
+}
+
 /** Response data of POST /ask/:projectId/embed */
 export interface EmbedResult {
   message: string;

@@ -8,6 +8,7 @@ import SearchTab from '../components/project/SearchTab';
 import AnalysisTab from '../components/project/AnalysisTab';
 import QualityTab from '../components/project/QualityTab';
 import TeamTab from '../components/project/TeamTab';
+import UpdateCodebase from '../components/project/UpdateCodebase';
 
 const TABS = [
   { id: 'files', label: '📁 Files' },
@@ -145,9 +146,12 @@ export default function ProjectViewPage() {
               )}
             </div>
           </div>
-          <Link to={`/project/${id}/chat`} className="btn-secondary shrink-0 text-center">
-            💬 Team Chat
-          </Link>
+          <div className="flex flex-col md:flex-row md:items-start gap-2 shrink-0">
+            {editor && <UpdateCodebase project={project} onUpdated={setProject} />}
+            <Link to={`/project/${id}/chat`} className="btn-secondary text-sm text-center whitespace-nowrap">
+              💬 Team Chat
+            </Link>
+          </div>
         </div>
       </div>
 

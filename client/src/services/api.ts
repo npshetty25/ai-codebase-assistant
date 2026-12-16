@@ -106,6 +106,15 @@ export const uploadAPI = {
   /** Import a public GitHub repository. name defaults to the repo name. */
   github: (data: { repoUrl: string; branch?: string; name?: string; description?: string }) =>
     api.post('/upload/github', data, { timeout: 300000 }),
+  /** Replace a project's files with a new zip; only changed files are written. */
+  newVersion: (projectId: string, formData: FormData) =>
+    api.post(`/upload/codebase/${projectId}`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 300000,
+    }),
+  /** Download an imported project's repo again; branch defaults to the imported one. */
+  syncGitHub: (projectId: string, branch?: string) =>
+    api.post(`/upload/github/${projectId}/sync`, branch ? { branch } : {}, { timeout: 300000 }),
 };
 
 // ─── AI / Ask ───────────────────────────────────────────────
