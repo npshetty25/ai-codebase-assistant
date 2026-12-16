@@ -21,7 +21,7 @@ Upload a codebase as a `.zip`, browse it, search it in plain English, and ask Cl
 - **🧪 Code quality**: a native C++ analyzer flags unused variables, long functions and complex files.
 - **💬 Team chat**: real-time Socket.io rooms per project. Tick **Ask AI**, or start a message with `@ai`, and Claude's answer streams into the room for everyone.
 - **👥 Sharing**: invite people by email as **editor** or **viewer**. They accept from their dashboard and get the project, its search, Ask AI and chat. The owner can change roles, remove members, revoke invites or hand the project to a member, and members can leave. Invites expire after 14 days (inviting again renews them).
-- **🔐 Auth**: JWT and bcrypt. Every project route and chat room checks the user's role, and login is rate-limited.
+- **🔐 Auth**: bcrypt passwords and a JWT kept in an httpOnly cookie (scripts can't read it), with CSRF and WebSocket-origin checks. Every project route and chat room checks the user's role, and login is rate-limited.
 
 ## 🏗 Architecture
 
@@ -98,11 +98,12 @@ CI runs all of these plus a C++ build on every push (`.github/workflows/ci.yml`)
 
 ## 📡 API
 
-All routes are under `/api` and need `Authorization: Bearer <jwt>` except register and login.
+All routes are under `/api` and need a session except register, login and logout. Browsers use the `aica_token` httpOnly cookie that login sets (writes must also send `X-Requested-With`); API clients can send `Authorization: Bearer <jwt>` with the token from the login response instead.
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/auth/register`, `/auth/login` | Get a JWT (rate-limited) |
+| `POST` | `/auth/register`, `/auth/login` | Sign in: sets the session cookie and returns the JWT (rate-limited) |
+| `POST` | `/auth/logout` | Clear the session cookie |
 | `GET` | `/auth/me` | Current user |
 | `POST` | `/upload/codebase` | Multipart: `codebase` (.zip), `name`, `description` |
 | `POST` | `/upload/github` | `{ repoUrl, branch?, name?, description? }` imports a public GitHub repo (10 per 15 min) |
@@ -154,7 +155,9 @@ Invites are addressed to an email; nothing is mailed. The invite appears on the 
 | `AI_SERVICE_TOKEN` | server + ai-service | empty | Shared secret. Set it everywhere except quick local tests |
 | `CHUNK_SIZE` / `CHUNK_OVERLAP` | ai-service | `40` / `8` | Lines per search chunk. Changing these (or `EMBEDDING_MODEL`) makes the next embed of each project a full rebuild |
 | `JWT_SECRET`, `MONGO_URI` | server | none | Required |
-| `CLIENT_URL` | server | `http://localhost:5173` | Comma-separate several origins |
+| `CLIENT_URL` | server | `http://localhost:5173` | Comma-separate several origins. Cookie sessions and chat sockets only work from these |
+| `COOKIE_SECURE` | server | `true` when `NODE_ENV=production` | Send the session cookie over HTTPS only. Docker Compose sets `false`; set `true` behind HTTPS |
+| `COOKIE_SAMESITE` | server | `lax` | `lax` works when app and API share a site (e.g. one host, any ports); `none` (needs HTTPS) for different sites |
 | `GITHUB_TOKEN` | server | empty | Optional. Raises GitHub's limit for imports from 60 to 5000 requests/hour; no scopes needed |
 | `VITE_SERVER_URL` | client | `http://localhost:5000` | |
 
