@@ -103,7 +103,11 @@ export default function ChatPage() {
       upsertStream(data.streamId, (s) => ({ ...s, content: s.content + data.text }))
     );
 
-    socket.on('chat:room-info', (data: { activeUsers: OnlineUser[] }) => setActiveUsers(data.activeUsers));
+    // On (re)joining: who's online, and answers being written right now (text so far)
+    socket.on('chat:room-info', (data: { activeUsers: OnlineUser[]; streams?: AiStream[] }) => {
+      setActiveUsers(data.activeUsers);
+      if (data.streams) setStreams(data.streams);
+    });
 
     socket.on('chat:user-joined', (data: { userName: string; activeUsers: OnlineUser[] }) => {
       setActiveUsers(data.activeUsers);
