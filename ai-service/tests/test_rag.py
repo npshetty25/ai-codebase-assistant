@@ -160,3 +160,20 @@ def test_stream_answer_maps_midstream_errors(patched):
     seen, err = asyncio.run(run())
     assert seen == ["sources", "delta"]
     assert err.status_code == 502
+
+
+def test_stream_answer_treats_missing_stop_reason_as_cut_off(patched):
+    # The stream ended (connection closed) before Claude finished
+    patched(text_message("Login is han", stop_reason=None), chunks=["Login ", "is han"])
+
+    async def run():
+        seen = []
+        with pytest.raises(rag.AskError) as info:
+            async for event in rag.stream_answer([], []):
+                seen.append(event["type"])
+        return seen, info.value
+
+    seen, err = asyncio.run(run())
+    assert seen == ["sources", "delta", "delta"]
+    assert err.status_code == 502
+    assert "closed before" in err.message

@@ -204,6 +204,11 @@ async def stream_answer(messages: list[dict], sources: list[dict]) -> AsyncItera
             raise
         raise mapped from error
 
+    if message.stop_reason is None:
+        # The stream ended without Claude finishing (connection closed early)
+        logger.error("Claude stream ended without a stop reason")
+        raise AskError(502, "The connection to Claude closed before the answer was finished.")
+
     yield {
         "type": "done",
         "answer": final_answer(message),
