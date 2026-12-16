@@ -12,6 +12,7 @@ Upload a codebase as a `.zip`, browse it, search it in plain English, and ask Cl
 ## ✨ Features
 
 - **📦 Upload**: `.zip` up to 50 MB. Skips `node_modules`, build output and `.env` files, and refuses unsafe archive paths.
+- **🐙 GitHub import**: paste a public repo link (optionally a branch or tag). The repo's zip is downloaded (max 50 MB) and goes through the same checks as an upload.
 - **📁 Browse**: folder tree with filter, syntax-highlighted viewer with line numbers, deep links to `?file=…&lines=…`.
 - **🤖 Ask AI**: retrieval-augmented Q&A with Claude. Answers stream in as they're written, cite `path:start-end`, and each citation opens the code.
 - **🔍 Semantic search**: natural-language search over code using sentence-transformers and FAISS.
@@ -103,6 +104,7 @@ All routes are under `/api` and need `Authorization: Bearer <jwt>` except regist
 | `POST` | `/auth/register`, `/auth/login` | Get a JWT (rate-limited) |
 | `GET` | `/auth/me` | Current user |
 | `POST` | `/upload/codebase` | Multipart: `codebase` (.zip), `name`, `description` |
+| `POST` | `/upload/github` | `{ repoUrl, branch?, name?, description? }` imports a public GitHub repo (10 per 15 min) |
 | `GET` | `/projects` | Your projects and those shared with you (each has `role`) |
 | `GET` / `PUT` / `DELETE` | `/projects/:id` | Project with file list and your `role` / update (editor) / delete everything (owner) |
 | `GET` | `/projects/:id/file?path=…` | One file's content |
@@ -149,6 +151,7 @@ Invites are addressed to an email; nothing is mailed. The invite appears on the 
 | `CHUNK_SIZE` / `CHUNK_OVERLAP` | ai-service | `40` / `8` | Lines per search chunk. Re-index projects after changing |
 | `JWT_SECRET`, `MONGO_URI` | server | none | Required |
 | `CLIENT_URL` | server | `http://localhost:5173` | Comma-separate several origins |
+| `GITHUB_TOKEN` | server | empty | Optional. Raises GitHub's limit for imports from 60 to 5000 requests/hour; no scopes needed |
 | `VITE_SERVER_URL` | client | `http://localhost:5000` | |
 
 ## 📄 License

@@ -1,7 +1,7 @@
 # AI Codebase Assistant — Full Project Context (Mega Prompt)
 
 > Paste this whole file into a new Claude session before asking for changes.
-> Last updated: 2026-12-11, after the RAG / security / scaling / UI / DevOps overhaul, streamed Ask AI answers and project sharing.
+> Last updated: 2026-12-11, after the RAG / security / scaling / UI / DevOps overhaul, streamed Ask AI answers, project sharing and GitHub import.
 
 ---
 
@@ -10,7 +10,7 @@
 A full-stack web app where a user:
 
 1. Registers / logs in (JWT).
-2. Uploads a codebase as a `.zip` (max 50 MB).
+2. Uploads a codebase as a `.zip` (max 50 MB), or imports a public GitHub repo by link (optionally a branch or tag).
 3. Browses it: folder tree, syntax-highlighted viewer, deep links to `?tab=files&file=<path>&lines=<a>-<b>`.
 4. **Indexes** it ("Generate Embeddings") → enables semantic search and Ask AI.
 5. **Asks Claude** questions about the code (RAG). Answers cite `path:start-end`, and the citations are clickable.
@@ -54,18 +54,18 @@ Deployment: `docker-compose.yml` (mongo, ai-service, server with the C++ binary 
 - editor: also `PUT /projects/:id`, `POST /projects/:id/files`, analyze, embed.
 - owner: also delete, invites, member roles and removal.
 
-**Env (`config/env.ts`):** `PORT`, `NODE_ENV`, `MONGO_URI`\*, `JWT_SECRET`\*, `JWT_EXPIRES_IN`, `AI_SERVICE_URL`, `AI_SERVICE_TOKEN`, `CLIENT_URL` (comma-separated origins), `CPP_ANALYZER_PATH`, `UPLOAD_DIR`. See `server/.env.example`.
+**Env (`config/env.ts`):** `PORT`, `NODE_ENV`, `MONGO_URI`\*, `JWT_SECRET`\*, `JWT_EXPIRES_IN`, `AI_SERVICE_URL`, `AI_SERVICE_TOKEN`, `CLIENT_URL` (comma-separated origins), `CPP_ANALYZER_PATH`, `UPLOAD_DIR`, `GITHUB_TOKEN` (optional, raises GitHub's rate limit), `GITHUB_API_URL` (default `https://api.github.com`, overridable for tests). See `server/.env.example`.
 
 **Models**
 - `User`: name, email (unique), password (bcrypt, `select:false`), role.
-- `Project`: name, description, owner, `members [{user, role: editor|viewer, addedAt}]` (indexed on `members.user`), language, repoUrl, `storagePath` (`select:false`, stripped from JSON), status, `metadata {totalFiles, totalLines, lastAnalyzed, embeddedAt, embeddedChunks}`, `analysis` (last /analyze result). Text index uses `language_override: "textSearchLanguage"`, because the default override broke saves with `language: "javascript"`.
+- `Project`: name, description, owner, `members [{user, role: editor|viewer, addedAt}]` (indexed on `members.user`), language, `repoUrl` + `repoRef` (set by GitHub import), `storagePath` (`select:false`, stripped from JSON), status, `metadata {totalFiles, totalLines, lastAnalyzed, embeddedAt, embeddedChunks}`, `analysis` (last /analyze result). Text index uses `language_override: "textSearchLanguage"`, because the default override broke saves with `language: "javascript"`.
 - `ProjectFile` (one document per file): project, filename, path, content, language, sizeBytes. Unique on `{project, path}`.
 - `ProjectInvite`: project, email (lowercase), role, invitedBy, status `pending|accepted|declined|revoked`, respondedAt. Partial unique index on `{project, email}` while pending, so re-inviting updates the role. No email is sent: invites show up for whoever signs in with that address. Deleted with the project.
 - `ChatMessage`: project, sender, senderName, content (≤ 20000), type `user|ai|system`, `metadata {codeSnippet, language, filePath, sources[{path,startLine,endLine,score}]}`.
 
-**REST API (`/api`)**: see README "API" table. Notable routes: `GET /projects/:id` returns the file list without contents; `GET /projects/:id/file?path=` returns one file; `POST /ask/:id/question` asks Claude, and `POST /ask/:id/question/stream` does the same as Server-Sent Events (`data: {type: sources|delta|done|error}`; both are rate-limited to 30 per 5 minutes per IP; errors before streaming starts are normal JSON errors; closing the request aborts the call to Claude); `DELETE /projects/:id` removes files, chat, disk folder and FAISS index.
+**REST API (`/api`)**: see README "API" table. Notable routes: `GET /projects/:id` returns the file list without contents; `GET /projects/:id/file?path=` returns one file; `POST /upload/github {repoUrl, branch?, name?, description?}` imports a public repo (rate-limited to 10 per 15 min); `POST /ask/:id/question` asks Claude, and `POST /ask/:id/question/stream` does the same as Server-Sent Events (`data: {type: sources|delta|done|error}`; both are rate-limited to 30 per 5 minutes per IP; errors before streaming starts are normal JSON errors; closing the request aborts the call to Claude); `DELETE /projects/:id` removes files, chat, disk folder and FAISS index.
 
-**Services:** `zipService` (safe extraction: Zip Slip check via `safeJoin`, 200 MB / 5000-file caps, skips `.env*`), `aiService` (axios client for the AI service, types mirror the Python snake_case responses, plus `describeAIError`; `askStream` reads `/ask/stream` NDJSON via `parseNdjson`), `askService` (`askProjectQuestion` waits for the whole answer; `streamProjectQuestion` returns an async generator of `AskStreamEvent`s. Both validate first and throw `ApiError` before anything streams; once streaming, every failure becomes a final `error` event), `cppAnalyzerService` (finds the binary in `CPP_ANALYZER_PATH` or `cpp-analyzer/build[/Release|/Debug]`, 120 s timeout).
+**Services:** `zipService` (safe extraction: Zip Slip check via `safeJoin`, 200 MB / 5000-file caps, skips `.env*`; `extractZip(zip, dir, { stripRootFolder })` drops a single wrapping folder via `commonRootFolder`), `projectImport.importZipAsProject` (zip → Project + ProjectFiles with rollback, always deletes the zip; shared by upload and GitHub import), `githubService` (`parseGitHubUrl` accepts github.com links, `/tree/<ref>` and `owner/repo`; `validateRef`; `fetchRepoInfo` refuses private repos and maps 404 / rate limit; `downloadRepoZip` streams the zipball with a 50 MB cap and follows the redirect only to `codeload.github.com` or the configured API origin, so there's no SSRF), `aiService` (axios client for the AI service, types mirror the Python snake_case responses, plus `describeAIError`; `askStream` reads `/ask/stream` NDJSON via `parseNdjson`), `askService` (`askProjectQuestion` waits for the whole answer; `streamProjectQuestion` returns an async generator of `AskStreamEvent`s. Both validate first and throw `ApiError` before anything streams; once streaming, every failure becomes a final `error` event), `cppAnalyzerService` (finds the binary in `CPP_ANALYZER_PATH` or `cpp-analyzer/build[/Release|/Debug]`, 120 s timeout).
 
 **Middleware:** `authenticate`, `authorize`, `uploadZip` (saves as `.zip` under `UPLOAD_DIR`), `rateLimit` (in-memory, single process).
 
@@ -101,7 +101,7 @@ Deployment: `docker-compose.yml` (mongo, ai-service, server with the C++ binary 
 - `services/api.ts`: `authAPI`, `projectsAPI` (incl. `file`), `uploadAPI`, `aiAPI` (`analyze`, `embed`, `query`, `question`, `questionStream`, `cppAnalyze`), `teamAPI` (`members`, `invite`, `revokeInvite`, `updateMember`, `removeMember`), `invitesAPI` (`mine`, `accept`, `decline`), `chatAPI`. `types.ts` has `ProjectRole`, `MemberRole`, `TeamInfo`, `MyInvite` and `canEdit(role)`. A 401 redirects to `/login` except on `/auth/*` calls. `questionStream` uses `fetch` + `lib/sse.ts` (`readSseJson`), because axios can't stream in browsers and EventSource can't POST or send headers.
 - `lib/highlight.ts`: highlight.js common languages, github-dark theme. Plain text above 200 KB.
 - Components: `FileTree`, `CodeViewer` (gutter, highlighted range, scroll-to-line, fixed 20 px lines), `Markdown` (GFM, highlighted fences, clickable `path:a-b` citations), `project/{FilesTab, AskTab (+SourceList, StreamingCursor), SearchTab, AnalysisTab, QualityTab, TeamTab}`. SearchTab and AnalysisTab take `canEdit` and hide index or analyze for viewers. TeamTab: the owner invites, changes roles, removes members and revokes invites; others see the team and can leave. AskTab streams answers, has a Stop button (AbortController), and keeps partial text marked "interrupted" if the stream fails midway.
-- Pages: `DashboardPage` (pending invites with Accept/Decline, a "shared · role" badge, delete only for owners), `ProjectViewPage` (tab and file state in URL search params; a "you're a viewer/editor" badge), `ChatPage` (Ask AI toggle, `@ai`, streamed Markdown answers kept in a separate `streams` state until the saved message arrives, sources open the project at that line, and on `chat:removed` it shows the reason and hides the input), `LoginPage`, `RegisterPage`. `ProjectViewPage` and `ChatPage` are lazy-loaded.
+- Pages: `DashboardPage` ("Add a Codebase" form with a Zip file / GitHub repo switch, pending invites with Accept/Decline, a "shared · role" badge, delete only for owners), `ProjectViewPage` (tab and file state in URL search params; a link to the GitHub source for imported projects; a "you're a viewer/editor" badge), `ChatPage` (Ask AI toggle, `@ai`, streamed Markdown answers kept in a separate `streams` state until the saved message arrives, sources open the project at that line, and on `chat:removed` it shows the reason and hides the input), `LoginPage`, `RegisterPage`. `ProjectViewPage` and `ChatPage` are lazy-loaded.
 - Styling: dark Tailwind, `brand-*` (indigo) and `surface-*` (slate), classes `card`, `btn-primary`, `btn-secondary`, `btn-danger`, `input-field`, `label`, `.markdown`.
 
 ---
@@ -121,7 +121,10 @@ Deployment: `docker-compose.yml` (mongo, ai-service, server with the C++ binary 
 - JWT is kept in `localStorage`.
 - The C++ analyzers are heuristics, not real parsers (consider tree-sitter or clang-tidy).
 - Re-embedding is all-or-nothing; there's no incremental indexing.
-- No GitHub URL import yet (`repoUrl` field exists but is unused).
+- ~~No GitHub URL import~~ Done: `POST /upload/github`. Still open:
+  - Public repos only.
+  - Re-importing creates a new project instead of updating the old one; there's no "sync from GitHub".
+  - Git LFS files arrive as pointer files.
 - Remaining pre-existing lint item: `AuthContext.tsx` exports a hook beside a component (react-refresh rule).
 
 ---
