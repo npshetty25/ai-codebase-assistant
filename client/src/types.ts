@@ -82,6 +82,9 @@ export interface Project {
   };
   analysis?: Analysis;
   uploadedZip?: string;
+  /** Set for projects imported from GitHub */
+  repoUrl?: string;
+  repoRef?: string;
   createdAt: string;
 }
 

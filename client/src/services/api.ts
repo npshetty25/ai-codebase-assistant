@@ -103,6 +103,9 @@ export const uploadAPI = {
       headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 300000,
     }),
+  /** Import a public GitHub repository. name defaults to the repo name. */
+  github: (data: { repoUrl: string; branch?: string; name?: string; description?: string }) =>
+    api.post('/upload/github', data, { timeout: 300000 }),
 };
 
 // ─── AI / Ask ───────────────────────────────────────────────

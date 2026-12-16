@@ -29,6 +29,9 @@ export default function DashboardPage() {
   const [uploadName, setUploadName] = useState('');
   const [uploadDesc, setUploadDesc] = useState('');
   const [uploadError, setUploadError] = useState('');
+  const [source, setSource] = useState<'zip' | 'github'>('zip');
+  const [repoUrl, setRepoUrl] = useState('');
+  const [branch, setBranch] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -71,6 +74,33 @@ export default function DashboardPage() {
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
     setUploadError('');
+
+    if (source === 'github') {
+      if (!repoUrl.trim()) {
+        setUploadError('Please enter a GitHub repository link.');
+        return;
+      }
+      setUploading(true);
+      try {
+        await uploadAPI.github({
+          repoUrl: repoUrl.trim(),
+          branch: branch.trim() || undefined,
+          name: uploadName.trim() || undefined,
+          description: uploadDesc.trim() || undefined,
+        });
+        setShowUpload(false);
+        setRepoUrl('');
+        setBranch('');
+        setUploadName('');
+        setUploadDesc('');
+        fetchProjects();
+      } catch (err) {
+        setUploadError(errorMessage(err, 'Import failed.'));
+      } finally {
+        setUploading(false);
+      }
+      return;
+    }
 
     const file = fileRef.current?.files?.[0];
     if (!file) {
@@ -133,7 +163,7 @@ export default function DashboardPage() {
           <p className="text-gray-400 mt-1">Your codebases and the ones shared with you</p>
         </div>
         <button onClick={() => setShowUpload(!showUpload)} className="btn-primary">
-          + Upload Codebase
+          + Add Codebase
         </button>
       </div>
 
@@ -181,23 +211,69 @@ export default function DashboardPage() {
       {/* Upload Form */}
       {showUpload && (
         <div className="card mb-8 border-brand-500/30">
-          <h2 className="text-lg font-semibold text-white mb-4">Upload New Codebase</h2>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <h2 className="text-lg font-semibold text-white">Add a Codebase</h2>
+            <div className="flex gap-1 bg-surface-800/60 p-1 rounded-lg border border-gray-800 text-sm" role="tablist">
+              {(['zip', 'github'] as const).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  role="tab"
+                  aria-selected={source === s}
+                  onClick={() => {
+                    setSource(s);
+                    setUploadError('');
+                  }}
+                  className={`px-3 py-1.5 rounded-md transition-colors ${
+                    source === s ? 'bg-brand-600 text-white' : 'text-gray-400 hover:text-gray-200'
+                  }`}
+                >
+                  {s === 'zip' ? '📦 Zip file' : '🐙 GitHub repo'}
+                </button>
+              ))}
+            </div>
+          </div>
           <form onSubmit={handleUpload} className="space-y-4">
             {uploadError && (
               <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-sm rounded-lg px-4 py-3">
                 {uploadError}
               </div>
             )}
+            {source === 'github' && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="md:col-span-2">
+                  <label className="label">Public GitHub repository *</label>
+                  <input
+                    type="text"
+                    value={repoUrl}
+                    onChange={(e) => setRepoUrl(e.target.value)}
+                    className="input-field font-mono text-sm"
+                    placeholder="https://github.com/owner/repo"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="label">Branch or tag</label>
+                  <input
+                    type="text"
+                    value={branch}
+                    onChange={(e) => setBranch(e.target.value)}
+                    className="input-field font-mono text-sm"
+                    placeholder="default branch"
+                  />
+                </div>
+              </div>
+            )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="label">Project Name *</label>
+                <label className="label">Project Name {source === 'zip' ? '*' : ''}</label>
                 <input
                   type="text"
                   value={uploadName}
                   onChange={(e) => setUploadName(e.target.value)}
                   className="input-field"
-                  placeholder="My Awesome Project"
-                  required
+                  placeholder={source === 'zip' ? 'My Awesome Project' : 'Defaults to the repo name'}
+                  required={source === 'zip'}
                 />
               </div>
               <div>
@@ -207,28 +283,37 @@ export default function DashboardPage() {
                   value={uploadDesc}
                   onChange={(e) => setUploadDesc(e.target.value)}
                   className="input-field"
-                  placeholder="Brief description..."
+                  placeholder={source === 'zip' ? 'Brief description...' : "Defaults to the repo's description"}
                 />
               </div>
             </div>
-            <div>
-              <label className="label">Zip File * (max 50MB)</label>
-              <input
-                ref={fileRef}
-                type="file"
-                accept=".zip"
-                className="block w-full text-sm text-gray-400 file:mr-4 file:py-2.5 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-medium file:bg-brand-600 file:text-white hover:file:bg-brand-500 file:cursor-pointer file:transition-colors"
-              />
-            </div>
+            {source === 'zip' ? (
+              <div>
+                <label className="label">Zip File * (max 50MB)</label>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept=".zip"
+                  className="block w-full text-sm text-gray-400 file:mr-4 file:py-2.5 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-medium file:bg-brand-600 file:text-white hover:file:bg-brand-500 file:cursor-pointer file:transition-colors"
+                />
+              </div>
+            ) : (
+              <p className="text-xs text-gray-500">
+                The repository is downloaded as a zip (max 50 MB) and imported like an upload: build folders,
+                dependencies and <code>.env</code> files are skipped.
+              </p>
+            )}
             <div className="flex gap-3">
               <button type="submit" disabled={uploading} className="btn-primary flex items-center gap-2">
                 {uploading ? (
                   <>
                     <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    Uploading...
+                    {source === 'zip' ? 'Uploading...' : 'Importing...'}
                   </>
-                ) : (
+                ) : source === 'zip' ? (
                   'Upload & Extract'
+                ) : (
+                  'Import Repository'
                 )}
               </button>
               <button type="button" onClick={() => setShowUpload(false)} className="btn-secondary">
@@ -248,9 +333,9 @@ export default function DashboardPage() {
         <div className="text-center py-20">
           <div className="text-6xl mb-4 opacity-40">📂</div>
           <h2 className="text-xl font-semibold text-gray-300 mb-2">No projects yet</h2>
-          <p className="text-gray-500 mb-6">Upload a codebase to get started with AI analysis</p>
+          <p className="text-gray-500 mb-6">Upload a zip or import a GitHub repo to get started</p>
           <button onClick={() => setShowUpload(true)} className="btn-primary">
-            + Upload Your First Codebase
+            + Add Your First Codebase
           </button>
         </div>
       ) : (

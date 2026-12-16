@@ -116,6 +116,18 @@ export default function ProjectViewPage() {
               </span>
               <span>📄 {project.metadata.totalFiles} files</span>
               <span>📝 {project.metadata.totalLines.toLocaleString()} lines</span>
+              {project.repoUrl?.startsWith('https://github.com/') && (
+                <a
+                  href={project.repoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-mono text-xs hover:text-brand-400 transition-colors"
+                  title="Imported from GitHub"
+                >
+                  🐙 {project.repoUrl.replace('https://github.com/', '')}
+                  {project.repoRef ? `@${project.repoRef}` : ''}
+                </a>
+              )}
               <span className={embedded ? 'text-emerald-400' : 'text-yellow-500'}>
                 {embedded ? '● Indexed for AI' : '○ Not indexed yet'}
               </span>
