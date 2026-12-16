@@ -12,6 +12,7 @@ import {
   revokeInvite,
   updateMember,
   removeMember,
+  transferOwnership,
 } from "../controllers";
 import { authenticate, rateLimit } from "../middlewares";
 
@@ -110,5 +111,12 @@ router.patch("/:id/members/:userId", updateMember);
  * @access  Private
  */
 router.delete("/:id/members/:userId", removeMember);
+
+/**
+ * @route   POST /api/projects/:id/transfer  { userId }
+ * @desc    Make a member the owner; the current owner becomes an editor
+ * @access  Private (owner)
+ */
+router.post("/:id/transfer", transferOwnership);
 
 export default router;

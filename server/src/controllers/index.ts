@@ -19,4 +19,5 @@ export {
   listMyInvites,
   acceptInvite,
   declineInvite,
+  transferOwnership,
 } from "./memberController";

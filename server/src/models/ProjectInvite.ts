@@ -3,6 +3,26 @@ import { MEMBER_ROLES, MemberRole } from "./Project";
 
 export type InviteStatus = "pending" | "accepted" | "declined" | "revoked";
 
+/** How long an invite can be accepted. Inviting the same address again renews it. */
+export const INVITE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+
+/** When a new or renewed invite stops being valid. */
+export const inviteExpiry = (from = Date.now()) => new Date(from + INVITE_TTL_MS);
+
+/**
+ * Filter for invites that can still be accepted. Invites created before
+ * expiresAt existed expire INVITE_TTL_MS after they were created.
+ */
+export function activeInviteFilter(now = new Date()) {
+  return {
+    status: "pending" as const,
+    $or: [
+      { expiresAt: { $gt: now } },
+      { expiresAt: { $exists: false }, createdAt: { $gt: new Date(now.getTime() - INVITE_TTL_MS) } },
+    ],
+  };
+}
+
 /**
  * An invitation to join a project, addressed to an email address.
  * There is no email delivery: the invite shows up in the app for whoever
@@ -15,6 +35,8 @@ export interface IProjectInvite extends Document {
   invitedBy: Types.ObjectId;
   status: InviteStatus;
   respondedAt?: Date;
+  /** After this the invite can't be accepted (still "pending" in the database) */
+  expiresAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -37,6 +59,7 @@ const projectInviteSchema = new Schema<IProjectInvite>(
       default: "pending",
     },
     respondedAt: { type: Date },
+    expiresAt: { type: Date, default: () => inviteExpiry() },
   },
   {
     timestamps: true,
