@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import { Types } from "mongoose";
 import { Project, ProjectFile, ProjectInvite, ChatMessage, ProjectFileInput } from "../models";
-import { ApiError, asyncHandler } from "../utils";
+import { ApiError, asyncHandler, contentHash } from "../utils";
 import {
   aiService,
   cleanupExtraction,
@@ -34,6 +34,7 @@ function normalizeFiles(files: unknown): ProjectFileInput[] {
       content: f.content,
       language: typeof f.language === "string" ? f.language : detectLanguage(filename),
       sizeBytes: Buffer.byteLength(f.content, "utf8"),
+      contentHash: contentHash(f.content),
     };
   });
 }
@@ -231,8 +232,8 @@ export const uploadFiles = asyncHandler(
     );
 
     Object.assign(project.metadata, await refreshTotals(project._id));
-    // The index no longer matches the files
-    project.metadata.embeddedAt = undefined;
+    // The index no longer matches the files: the next embed re-indexes the changed ones
+    project.metadata.filesChangedAt = new Date();
     await project.save();
 
     res.status(200).json({

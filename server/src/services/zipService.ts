@@ -2,6 +2,7 @@ import path from "path";
 import fs from "fs";
 import AdmZip from "adm-zip";
 import type { ProjectFileInput } from "../models";
+import { contentHash } from "../utils/hash";
 
 // File extensions we consider as source code
 const CODE_EXTENSIONS = new Set([
@@ -173,6 +174,7 @@ export function extractZip(
       content,
       language: detectLanguage(entry.name),
       sizeBytes: data.length,
+      contentHash: contentHash(content),
     });
   }
 

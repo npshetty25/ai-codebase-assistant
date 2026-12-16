@@ -10,6 +10,7 @@
 import mongoose from "mongoose";
 import { connectDB } from "../config";
 import { Project, ProjectFile } from "../models";
+import { contentHash } from "../utils";
 
 async function main() {
   await connectDB();
@@ -34,6 +35,7 @@ async function main() {
                 content: f.content ?? "",
                 language: f.language ?? "plaintext",
                 sizeBytes: f.sizeBytes ?? 0,
+                contentHash: contentHash(f.content ?? ""),
               },
             },
             upsert: true,

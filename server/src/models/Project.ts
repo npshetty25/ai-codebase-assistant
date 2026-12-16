@@ -29,8 +29,11 @@ export interface IProject extends Document {
     totalFiles: number;
     totalLines: number;
     lastAnalyzed?: Date;
+    /** When the index was last brought up to date (time its file list was read) */
     embeddedAt?: Date;
     embeddedChunks?: number;
+    /** Last time files were added or replaced; later than embeddedAt = index outdated */
+    filesChangedAt?: Date;
   };
   analysis?: Record<string, unknown>;
   createdAt: Date;
@@ -105,6 +108,7 @@ const projectSchema = new Schema<IProject>(
       lastAnalyzed: { type: Date },
       embeddedAt: { type: Date },
       embeddedChunks: { type: Number },
+      filesChangedAt: { type: Date },
     },
     // Last result of the /analyze call, so the UI can show it after a reload
     analysis: { type: Schema.Types.Mixed },

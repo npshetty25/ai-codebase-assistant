@@ -9,6 +9,8 @@ export interface AIFile {
   path: string;
   content: string;
   language: string;
+  /** SHA-256 of content (embedding only) */
+  hash?: string;
 }
 
 export interface LanguageBreakdown {
@@ -29,9 +31,31 @@ export interface AnalyzeResponse {
 }
 
 export interface EmbedResponse {
-  chunksProcessed: number;
   projectId: string;
   message: string;
+  /** True if the whole index was rebuilt */
+  full: boolean;
+  filesIndexed: number;
+  filesRemoved: number;
+  chunksAdded: number;
+  chunksRemoved: number;
+  totalChunks: number;
+  chunksProcessed: number;
+}
+
+export interface ManifestEntry {
+  path: string;
+  hash: string;
+}
+
+/** What changed since the index was built. full = no usable index. */
+export interface EmbedPlan {
+  full: boolean;
+  reason: string | null;
+  added: string[];
+  changed: string[];
+  deleted: string[];
+  unchanged: number;
 }
 
 export interface QueryResult {
@@ -139,6 +163,32 @@ export class AIServiceClient {
 
   async embed(data: { projectId: string; files: AIFile[] }): Promise<EmbedResponse> {
     const res = await this.http.post("/embed", data, {
+      timeout: 600000,
+      maxBodyLength: Infinity,
+      maxContentLength: Infinity,
+    });
+    return res.data;
+  }
+
+  /** Compare the project's files with its index. */
+  async embedPlan(data: { projectId: string; files: ManifestEntry[] }): Promise<EmbedPlan> {
+    const res = await this.http.post("/embed/plan", data, {
+      timeout: 60000,
+      maxBodyLength: Infinity,
+    });
+    return res.data;
+  }
+
+  /**
+   * Re-embed only the given (added or changed) files and drop deleted ones.
+   * Fails with 404 (no index) or 409 (index must be rebuilt with embed()).
+   */
+  async embedUpdate(data: {
+    projectId: string;
+    files: AIFile[];
+    deleted: string[];
+  }): Promise<EmbedResponse> {
+    const res = await this.http.post("/embed/update", data, {
       timeout: 600000,
       maxBodyLength: Infinity,
       maxContentLength: Infinity,

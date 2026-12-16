@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import { Types } from "mongoose";
-import { ProjectFile } from "../models";
+import { Project, ProjectFile } from "../models";
 import { ApiError, asyncHandler } from "../utils";
 import {
   aiService,
@@ -9,6 +9,8 @@ import {
   getAccessibleProject,
   askProjectQuestion,
   streamProjectQuestion,
+  syncProjectIndex,
+  projectFileSource,
   AskHistoryTurn,
 } from "../services";
 
@@ -62,27 +64,39 @@ export const askAnalyze = asyncHandler(
 );
 
 // ─── Embed ───────────────────────────────────────────────────
+// Re-embeds only files added, changed or deleted since the last embed.
+// Body: { full?: true } rebuilds the whole index instead.
 export const askEmbed = asyncHandler(
   async (req: Request, res: Response): Promise<void> => {
     const project = await getAccessibleProject(req.params.projectId, req.user!._id, {
       minRole: "editor",
     });
-    const files = await loadFiles(project._id);
+    // Files changed after this moment (filesChangedAt > embeddedAt) may be missing
+    // from the index, so the project shows as outdated until the next embed
+    const startedAt = new Date();
 
     try {
-      const result = await aiService.embed({
-        projectId: String(project._id),
-        files: files.map(({ path, content, language }) => ({ path, content, language })),
-      });
+      const result = await syncProjectIndex(
+        String(project._id),
+        projectFileSource(project._id),
+        { full: req.body?.full === true }
+      );
 
-      project.metadata.embeddedAt = new Date();
-      project.metadata.embeddedChunks = result.chunksProcessed;
-      await project.save();
+      // Only these two fields: an upload during the embed keeps its filesChangedAt
+      await Project.updateOne(
+        { _id: project._id },
+        {
+          $set: {
+            "metadata.embeddedAt": startedAt,
+            "metadata.embeddedChunks": result.totalChunks,
+          },
+        }
+      );
 
       res.status(200).json({
         success: true,
-        message: `Embedded ${result.chunksProcessed} code chunks.`,
-        data: { ...result, embeddedAt: project.metadata.embeddedAt },
+        message: result.message,
+        data: { ...result, embeddedAt: startedAt },
       });
     } catch (error) {
       toApiError(error);

@@ -9,7 +9,17 @@ export {
   MAX_ARCHIVE_BYTES,
 } from "./githubService";
 export { aiService, AIServiceClient, describeAIError, parseNdjson } from "./aiService";
-export type { AskHistoryTurn, AskResponse, AskSource, AskStreamEvent } from "./aiService";
+export type {
+  AskHistoryTurn,
+  AskResponse,
+  AskSource,
+  AskStreamEvent,
+  EmbedPlan,
+  EmbedResponse,
+  ManifestEntry,
+} from "./aiService";
+export { syncProjectIndex, projectFileSource } from "./embedService";
+export type { EmbedSource } from "./embedService";
 export { cppAnalyzerService } from "./cppAnalyzerService";
 export type { CppAnalysisResult } from "./cppAnalyzerService";
 export {

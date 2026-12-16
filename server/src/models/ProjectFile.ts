@@ -10,6 +10,8 @@ export interface IProjectFile extends Document {
   content: string;
   language: string;
   sizeBytes: number;
+  /** SHA-256 of content: tells the AI service which files changed */
+  contentHash?: string;
 }
 
 // Shape used when creating files (no Mongoose document fields)
@@ -19,6 +21,7 @@ export interface ProjectFileInput {
   content: string;
   language: string;
   sizeBytes: number;
+  contentHash: string;
 }
 
 // ─── Schema ──────────────────────────────────────────────────
@@ -35,6 +38,8 @@ const projectFileSchema = new Schema<IProjectFile>(
     content: { type: String, default: "" },
     language: { type: String, default: "plaintext" },
     sizeBytes: { type: Number, default: 0 },
+    // Missing on files stored before incremental indexing: filled in on embed
+    contentHash: { type: String },
   },
   {
     timestamps: true,
