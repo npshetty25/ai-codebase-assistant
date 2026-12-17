@@ -129,6 +129,9 @@ export function extractZip(
   const zip = new AdmZip(zipPath);
   const entries = zip.getEntries();
   const extractedFiles: ExtractedFile[] = [];
+  // Files already written: names like "a.ts" and "./a.ts", or two entries
+  // with the same name, resolve to one file. The first one wins.
+  const written = new Set<string>();
   let totalBytes = 0;
 
   const root = options.stripRootFolder
@@ -157,6 +160,7 @@ export function extractZip(
     if (!fullPath) {
       throw new Error(`Archive contains an unsafe path: ${entry.entryName}`);
     }
+    if (written.has(fullPath)) continue;
 
     const data = entry.getData();
     // Check the real size too: the header can lie
@@ -174,10 +178,12 @@ export function extractZip(
     fs.mkdirSync(path.dirname(fullPath), { recursive: true });
     const content = data.toString("utf8");
     fs.writeFileSync(fullPath, content, "utf8");
+    written.add(fullPath);
 
     extractedFiles.push({
       filename: entry.name,
-      path: entryPath,
+      // Normalized ("src/./a.ts" → "src/a.ts")
+      path: path.relative(path.resolve(extractDir), fullPath).split(path.sep).join("/"),
       content,
       language: detectLanguage(entry.name),
       sizeBytes: data.length,

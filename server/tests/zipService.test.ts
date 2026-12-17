@@ -74,6 +74,28 @@ describe("extractZip", () => {
   });
 });
 
+describe("extractZip with duplicate names", () => {
+  it("keeps one of several entries that resolve to the same file", () => {
+    const zip = new AdmZip();
+    zip.addFile("src/a.ts", Buffer.from("first"));
+    zip.addFile("src/b.ts", Buffer.from("second"));
+    zip.addFile("src/c.ts", Buffer.from("third"));
+    // adm-zip normalizes names in addFile, so set the raw names afterwards
+    zip.getEntry("src/b.ts")!.entryName = "src/./a.ts";
+    zip.getEntry("src/c.ts")!.entryName = "src//a.ts";
+    const zipPath = path.join(tmp, "dupes.zip");
+    zip.writeZip(zipPath);
+    const outDir = path.join(tmp, "out");
+
+    const files = extractZip(zipPath, outDir);
+
+    // One record (the first such entry in the archive), and it matches the file on disk
+    expect(files.map((f) => f.path)).toEqual(["src/a.ts"]);
+    expect(["first", "second", "third"]).toContain(files[0].content);
+    expect(fs.readFileSync(path.join(outDir, "src/a.ts"), "utf8")).toBe(files[0].content);
+  });
+});
+
 describe("extractZip and Git LFS", () => {
   it("skips LFS pointer files but keeps real code", () => {
     const pointer =
