@@ -101,21 +101,32 @@ export async function streamProjectQuestion(
     throw toApiError(error);
   }
 
-  return (async function* (): AsyncGenerator<AskStreamEvent> {
-    try {
-      for await (const event of upstream) {
-        yield event;
-        if (event.type === "done" || event.type === "error") return;
-      }
-    } catch (error) {
-      if (signal?.aborted) return;
-      console.error("AI answer stream failed:", error);
-      const { status, message } = describeAIError(error);
-      yield { type: "error", status, message };
-      return;
+  return endWithDoneOrError(upstream, signal, "The AI service stopped before finishing the answer.");
+}
+
+/**
+ * Pass events through until `done` or `error`. A failure or an early end
+ * becomes a final `error` event, so consumers only need to handle events.
+ * Aborting `signal` ends the stream quietly.
+ */
+export async function* endWithDoneOrError<T extends { type: string }>(
+  upstream: AsyncGenerator<T>,
+  signal: AbortSignal | undefined,
+  unfinished: string
+): AsyncGenerator<T | { type: "error"; status: number; message: string }> {
+  try {
+    for await (const event of upstream) {
+      yield event;
+      if (event.type === "done" || event.type === "error") return;
     }
-    if (!signal?.aborted) {
-      yield { type: "error", status: 502, message: "The AI service stopped before finishing the answer." };
-    }
-  })();
+  } catch (error) {
+    if (signal?.aborted) return;
+    console.error("AI stream failed:", error);
+    const { status, message } = describeAIError(error);
+    yield { type: "error", status, message };
+    return;
+  }
+  if (!signal?.aborted) {
+    yield { type: "error", status: 502, message: unfinished };
+  }
 }

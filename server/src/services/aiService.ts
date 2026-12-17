@@ -96,6 +96,18 @@ export type AskStreamEvent =
   | { type: "done"; answer: string; model: string; stop_reason: string | null }
   | { type: "error"; status: number; message: string };
 
+/** Events of POST /overview/stream (newline-delimited JSON). */
+export type OverviewStreamEvent = Exclude<AskStreamEvent, { type: "sources" }>;
+
+export interface OverviewRequestBody {
+  projectName: string;
+  language: string;
+  /** Every file path of the project */
+  tree: string[];
+  /** The files Claude should read (README, manifests, entry points…) */
+  files: { path: string; content: string }[];
+}
+
 export interface AskRequestBody {
   projectId: string;
   projectName: string;
@@ -216,16 +228,26 @@ export class AIServiceClient {
    * that (no index, bad request, service down) are thrown like axios errors,
    * so describeAIError works on them. Later failures arrive as `error` events.
    */
-  async askStream(
-    data: AskRequestBody,
+  askStream(data: AskRequestBody, signal?: AbortSignal): Promise<AsyncGenerator<AskStreamEvent>> {
+    return this.postStream<AskStreamEvent>("/ask/stream", data, signal);
+  }
+
+  /** Have Claude write an architecture overview, streamed like askStream. */
+  overviewStream(
+    data: OverviewRequestBody,
     signal?: AbortSignal
-  ): Promise<AsyncGenerator<AskStreamEvent>> {
-    const res = await this.http.post("/ask/stream", data, {
+  ): Promise<AsyncGenerator<OverviewStreamEvent>> {
+    return this.postStream<OverviewStreamEvent>("/overview/stream", data, signal);
+  }
+
+  private async postStream<T>(path: string, data: unknown, signal?: AbortSignal): Promise<AsyncGenerator<T>> {
+    const res = await this.http.post(path, data, {
       responseType: "stream",
       // Idle timeout: Claude may think for a while before the first token
       timeout: 300000,
       signal,
       validateStatus: () => true,
+      maxBodyLength: Infinity,
     });
 
     if (res.status !== 200) {
@@ -241,7 +263,7 @@ export class AIServiceClient {
       });
     }
 
-    return parseNdjson<AskStreamEvent>(res.data);
+    return parseNdjson<T>(res.data);
   }
 
   /**
