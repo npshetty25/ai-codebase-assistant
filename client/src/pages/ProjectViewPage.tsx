@@ -9,17 +9,7 @@ import AnalysisTab from '../components/project/AnalysisTab';
 import QualityTab from '../components/project/QualityTab';
 import TeamTab from '../components/project/TeamTab';
 import UpdateCodebase from '../components/project/UpdateCodebase';
-
-const TABS = [
-  { id: 'files', label: '📁 Files' },
-  { id: 'ask', label: '🤖 Ask AI' },
-  { id: 'search', label: '🔍 Search' },
-  { id: 'analysis', label: '📊 Analysis' },
-  { id: 'quality', label: '🧪 Code Quality' },
-  { id: 'team', label: '👥 Team' },
-] as const;
-
-type TabId = (typeof TABS)[number]['id'];
+import { PROJECT_TABS as TABS, type ProjectTabId as TabId } from '../lib/projectTabs';
 
 /**
  * The open tab and file live in the URL (?tab=files&file=src/a.ts&lines=10-20)
@@ -55,11 +45,32 @@ export default function ProjectViewPage() {
     };
   }, [id]);
 
-  const setTab = (next: TabId) => {
-    const p = new URLSearchParams(params);
-    p.set('tab', next);
-    setParams(p, { replace: true });
-  };
+  const setTab = useCallback(
+    (next: TabId) =>
+      setParams(
+        (prev) => {
+          const p = new URLSearchParams(prev);
+          p.set('tab', next);
+          return p;
+        },
+        { replace: true }
+      ),
+    [setParams]
+  );
+
+  // Alt+1… switches tabs (by physical key, so it works on every layout)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const n = /^Digit([1-9])$/.exec(e.code);
+      if (!n || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const next = TABS[Number(n[1]) - 1];
+      if (!next) return;
+      e.preventDefault();
+      setTab(next.id);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [setTab]);
 
   const openLocation = useCallback(
     (loc: CodeLocation) => {
@@ -161,6 +172,7 @@ export default function ProjectViewPage() {
           <button
             key={t.id}
             onClick={() => setTab(t.id)}
+            title={`${t.title} (Alt+${TABS.indexOf(t) + 1})`}
             className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
               tab === t.id
                 ? 'bg-brand-600 text-white shadow-lg shadow-brand-600/25'

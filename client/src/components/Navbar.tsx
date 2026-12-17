@@ -1,5 +1,6 @@
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/useAuth';
+import { MOD, openCommandPalette, openShortcuts } from '../lib/shortcuts';
 
 export default function Navbar() {
   const { user, logout } = useAuth();
@@ -38,6 +39,22 @@ export default function Navbar() {
           >
             Dashboard
           </Link>
+          <button
+            onClick={openCommandPalette}
+            className="hidden md:flex items-center gap-3 ml-2 pl-3 pr-2 py-1.5 rounded-lg text-sm text-gray-500 bg-surface-900/60 border border-gray-800 hover:border-gray-700 hover:text-gray-300 transition-colors"
+            title="Jump to a project, tab or file"
+          >
+            <span>🔍 Search…</span>
+            <kbd className="px-1.5 py-0.5 rounded border border-gray-700 text-[11px] font-sans">{MOD} K</kbd>
+          </button>
+          <button
+            onClick={openShortcuts}
+            className="hidden md:flex w-8 h-8 items-center justify-center rounded-lg text-gray-500 hover:text-gray-300 hover:bg-surface-700/50 text-sm"
+            title="Keyboard shortcuts (?)"
+            aria-label="Keyboard shortcuts"
+          >
+            ?
+          </button>
         </div>
 
         {/* User Menu */}
