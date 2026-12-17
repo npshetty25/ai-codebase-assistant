@@ -12,6 +12,7 @@ from .embedder import (
     update_index,
 )
 from .rag import ask_question, prepare_question, stream_answer, AskError
+from .overview import stream_overview
 
 __all__ = [
     "analyze_codebase",
@@ -29,4 +30,5 @@ __all__ = [
     "prepare_question",
     "stream_answer",
     "AskError",
+    "stream_overview",
 ]

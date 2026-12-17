@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core import settings
-from app.api import analyze_router, embed_router, query_router, ask_router
+from app.api import analyze_router, embed_router, query_router, ask_router, overview_router
 
 # ─── Logging ──────────────────────────────────────────────────
 logging.basicConfig(
@@ -74,6 +74,7 @@ app.include_router(analyze_router, tags=["Analysis"], dependencies=protected)
 app.include_router(embed_router, tags=["Embeddings"], dependencies=protected)
 app.include_router(query_router, tags=["Search"], dependencies=protected)
 app.include_router(ask_router, tags=["Q&A"], dependencies=protected)
+app.include_router(overview_router, tags=["Overview"], dependencies=protected)
 
 
 # ─── Health Check ─────────────────────────────────────────────

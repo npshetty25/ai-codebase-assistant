@@ -166,3 +166,16 @@ class AskResponse(BaseModel):
     answer: str
     sources: list[AskSource]
     model: str
+
+
+class OverviewFile(BaseModel):
+    path: str = Field(min_length=1, max_length=1000)
+    content: str = Field(max_length=200_000)
+
+
+class OverviewRequest(BaseModel):
+    """Request body for /overview/stream."""
+    project_name: str = Field(alias="projectName", default="Untitled", max_length=200)
+    language: str = Field(default="", max_length=100)
+    tree: list[str] = Field(default_factory=list, max_length=20_000)
+    files: list[OverviewFile] = Field(default_factory=list, max_length=80)
