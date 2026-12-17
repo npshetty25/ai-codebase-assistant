@@ -27,7 +27,7 @@ export function onOpenRequest(handlers: { palette: () => void; shortcuts: () => 
 export const SHORTCUTS: { keys: string[]; action: string; where?: string }[] = [
   { keys: [MOD, 'K'], action: 'Open the command palette' },
   { keys: ['?'], action: 'Show keyboard shortcuts' },
-  { keys: ['Alt', '1…6'], action: 'Switch project tab', where: 'Project' },
+  { keys: ['Alt', '1…7'], action: 'Switch project tab', where: 'Project' },
   { keys: ['Esc'], action: 'Close the code panel or a dialog' },
   { keys: ['Enter'], action: 'Send the question', where: 'Ask AI' },
   { keys: ['Shift', 'Enter'], action: 'New line in the question', where: 'Ask AI' },

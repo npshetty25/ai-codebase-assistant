@@ -105,8 +105,8 @@ function Palette({ onClose }: { onClose: () => void }) {
         if (cancelled) return;
         setProjects(list);
         if (!projectId) return;
-        // The open project may be past the first page of the list
-        const here = list.find((p) => p._id === projectId) ?? (await projectsAPI.get(projectId)).data.data.project;
+        // The list has no file lists: load the open project for its files
+        const here: Project = (await projectsAPI.get(projectId)).data.data.project;
         if (!cancelled) setCurrent(here);
       })
       .catch(() => !cancelled && setProjects([]));

@@ -118,6 +118,8 @@ export interface Project {
     filesChangedAt?: string;
   };
   analysis?: Analysis;
+  /** Architecture overview written by Claude */
+  overview?: ProjectOverview;
   uploadedZip?: string;
   /** Set for projects imported from GitHub */
   repoUrl?: string;
@@ -152,6 +154,26 @@ export interface AskResponse {
  * Events of POST /api/ask/:id/question/stream (Server-Sent Events).
  * `done.answer` is final: on a refusal it replaces the streamed text.
  */
+export interface ProjectOverview {
+  /** Markdown, usually with one ```mermaid diagram */
+  content: string;
+  model: string;
+  generatedAt: string;
+}
+
+/** Events of POST /ask/:id/overview/stream */
+export type OverviewStreamEvent =
+  | { type: 'delta'; text: string }
+  | { type: 'done'; answer: string; model: string; stop_reason: string | null; generatedAt: string }
+  | { type: 'error'; status: number; message: string };
+
+/** True when files changed after the overview was written. */
+export function isOverviewOutdated(project: Pick<Project, 'overview' | 'metadata'>): boolean {
+  const { overview, metadata } = project;
+  if (!overview || !metadata.filesChangedAt) return false;
+  return new Date(metadata.filesChangedAt).getTime() > new Date(overview.generatedAt).getTime();
+}
+
 export type AskStreamEvent =
   | { type: 'sources'; sources: AskSource[] }
   | { type: 'delta'; text: string }

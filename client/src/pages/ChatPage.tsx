@@ -318,7 +318,7 @@ export default function ChatPage() {
                   <span className="text-xs font-medium text-gray-400">AI Assistant</span>
                 </div>
                 <div className="rounded-2xl rounded-bl-md px-4 py-2.5 bg-emerald-500/10 border border-emerald-500/20 text-gray-200">
-                  <Markdown onCitation={(path, startLine, endLine) => setPeek({ path, startLine, endLine })}>
+                  <Markdown streaming onCitation={(path, startLine, endLine) => setPeek({ path, startLine, endLine })}>
                     {s.content}
                   </Markdown>
                   <StreamingCursor />

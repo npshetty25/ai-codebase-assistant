@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Markdown from '../Markdown';
 import CodePeek from '../CodePeek';
 import { aiAPI } from '../../services/api';
-import { errorMessage, type AskSource, type CodeLocation } from '../../types';
+import { errorMessage, type AskSource, type CodeLocation, type FileEntry } from '../../types';
 
 interface Turn {
   role: 'user' | 'assistant';
@@ -19,6 +19,8 @@ const updateLast = (turns: Turn[], fn: (t: Turn) => Turn) =>
 interface Props {
   projectId: string;
   embedded: boolean;
+  /** The project's files: paths named in answers become clickable */
+  files?: FileEntry[];
   /** Opens the Search tab to index. Omitted for viewers, who can't index. */
   onEmbedNeeded?: () => void;
   onOpen: (loc: CodeLocation) => void;
@@ -31,7 +33,8 @@ const SUGGESTIONS = [
   'Are there any obvious bugs or security issues?',
 ];
 
-export default function AskTab({ projectId, embedded, onEmbedNeeded, onOpen }: Props) {
+export default function AskTab({ projectId, embedded, files, onEmbedNeeded, onOpen }: Props) {
+  const knownPaths = useMemo(() => new Set((files ?? []).map((f) => f.path)), [files]);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState('');
   const [asking, setAsking] = useState(false);
@@ -173,7 +176,11 @@ export default function AskTab({ projectId, embedded, onEmbedNeeded, onOpen }: P
             <div key={i} className="flex gap-3">
               <div className="w-7 h-7 shrink-0 rounded-full bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center text-xs">🤖</div>
               <div className="min-w-0 flex-1">
-                <Markdown onCitation={(path, startLine, endLine) => setPeek({ path, startLine, endLine })}>
+                <Markdown
+                  knownPaths={knownPaths}
+                  streaming={turn.streaming}
+                  onCitation={(path, startLine, endLine) => setPeek({ path, startLine, endLine })}
+                >
                   {turn.content}
                 </Markdown>
                 {turn.streaming && <StreamingCursor />}

@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { API_BASE } from '../config';
 import { readSseJson } from '../lib/sse';
-import type { AskStreamEvent, MemberRole } from '../types';
+import type { AskStreamEvent, MemberRole, OverviewStreamEvent } from '../types';
 
 // The session is an httpOnly cookie, sent because of withCredentials.
 // X-Requested-With is required by the server on cookie-authenticated writes
@@ -136,6 +136,9 @@ export const aiAPI = {
     onEvent: (event: AskStreamEvent) => void,
     signal?: AbortSignal
   ) => postStream<AskStreamEvent>(`/ask/${projectId}/question/stream`, { question, history }, onEvent, signal),
+  /** Claude writes (or rewrites) the project's architecture overview. Editors only. */
+  overviewStream: (projectId: string, onEvent: (event: OverviewStreamEvent) => void, signal?: AbortSignal) =>
+    postStream<OverviewStreamEvent>(`/ask/${projectId}/overview/stream`, {}, onEvent, signal),
   cppAnalyze: (projectId: string) =>
     api.post(`/ask/${projectId}/cpp-analyze`, {}, { timeout: 180000 }),
 };

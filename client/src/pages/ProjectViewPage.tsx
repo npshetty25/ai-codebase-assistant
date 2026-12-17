@@ -9,6 +9,7 @@ import AnalysisTab from '../components/project/AnalysisTab';
 import QualityTab from '../components/project/QualityTab';
 import TeamTab from '../components/project/TeamTab';
 import UpdateCodebase from '../components/project/UpdateCodebase';
+import OverviewTab from '../components/project/OverviewTab';
 import { PROJECT_TABS as TABS, type ProjectTabId as TabId } from '../lib/projectTabs';
 
 /**
@@ -24,7 +25,7 @@ export default function ProjectViewPage() {
   const [loadedId, setLoadedId] = useState<string | null>(null);
   const loading = loadedId !== id;
 
-  const tab = (TABS.some((t) => t.id === params.get('tab')) ? params.get('tab') : 'files') as TabId;
+  const requestedTab = TABS.find((t) => t.id === params.get('tab'))?.id;
   const filePath = params.get('file');
   const [startLine, endLine] = (params.get('lines') ?? '').split('-').map((n) => Number(n) || undefined);
   const location: CodeLocation | null = filePath ? { path: filePath, startLine, endLine } : null;
@@ -103,6 +104,8 @@ export default function ProjectViewPage() {
     );
   }
 
+  // Without ?tab=, open the overview if there is one, else the files
+  const tab: TabId = requestedTab ?? (project.overview ? 'overview' : 'files');
   const embedded = Boolean(project.metadata.embeddedAt);
   const outdated = isIndexOutdated(project.metadata);
   const role = project.role ?? 'owner';
@@ -184,6 +187,14 @@ export default function ProjectViewPage() {
         ))}
       </div>
 
+      {tab === 'overview' && (
+        <OverviewTab
+          project={project}
+          canGenerate={editor}
+          onGenerated={(overview) => patchProject((p) => ({ ...p, overview }))}
+          onOpen={openLocation}
+        />
+      )}
       {tab === 'files' && (
         <FilesTab projectId={id} files={project.files} location={location} onOpen={openLocation} />
       )}
@@ -191,6 +202,7 @@ export default function ProjectViewPage() {
         <AskTab
           projectId={id}
           embedded={embedded}
+          files={project.files}
           onEmbedNeeded={editor ? () => setTab('search') : undefined}
           onOpen={openLocation}
         />
