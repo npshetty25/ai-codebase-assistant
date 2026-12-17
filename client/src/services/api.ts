@@ -134,8 +134,16 @@ export const aiAPI = {
     question: string,
     history: { role: 'user' | 'assistant'; content: string }[],
     onEvent: (event: AskStreamEvent) => void,
-    signal?: AbortSignal
-  ) => postStream<AskStreamEvent>(`/ask/${projectId}/question/stream`, { question, history }, onEvent, signal),
+    signal?: AbortSignal,
+    /** agent: let Claude research with tools over several steps */
+    options: { agent?: boolean } = {}
+  ) =>
+    postStream<AskStreamEvent>(
+      `/ask/${projectId}/question/stream`,
+      { question, history, ...(options.agent ? { agent: true } : {}) },
+      onEvent,
+      signal
+    ),
   /** Claude writes (or rewrites) the project's architecture overview. Editors only. */
   overviewStream: (projectId: string, onEvent: (event: OverviewStreamEvent) => void, signal?: AbortSignal) =>
     postStream<OverviewStreamEvent>(`/ask/${projectId}/overview/stream`, {}, onEvent, signal),

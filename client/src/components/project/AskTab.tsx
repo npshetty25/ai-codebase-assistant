@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Markdown from '../Markdown';
 import CodePeek from '../CodePeek';
+import ResearchSteps, { type ResearchStep } from './ResearchSteps';
 import { aiAPI } from '../../services/api';
 import { errorMessage, type AskSource, type CodeLocation, type FileEntry } from '../../types';
 
@@ -8,9 +9,13 @@ interface Turn {
   role: 'user' | 'assistant';
   content: string;
   sources?: AskSource[];
+  /** Deep mode: the tool calls Claude made while researching */
+  steps?: ResearchStep[];
   /** True while Claude is still writing this answer. */
   streaming?: boolean;
 }
+
+const DEEP_KEY = 'aica:ask-deep';
 
 /** Replace the last turn (the answer being streamed). */
 const updateLast = (turns: Turn[], fn: (t: Turn) => Turn) =>
@@ -39,6 +44,13 @@ export default function AskTab({ projectId, embedded, files, onEmbedNeeded, onOp
   const [input, setInput] = useState('');
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState('');
+  // Deep research (agent mode) is the default; the choice is remembered
+  const [deep, setDeep] = useState(() => localStorage.getItem(DEEP_KEY) !== 'off');
+  const toggleDeep = () =>
+    setDeep((d) => {
+      localStorage.setItem(DEEP_KEY, d ? 'off' : 'on');
+      return !d;
+    });
   // The citation open beside the answers, if any
   const [peek, setPeek] = useState<CodeLocation | null>(null);
   const closePeek = useCallback(() => setPeek(null), []);
@@ -81,6 +93,26 @@ export default function AskTab({ projectId, embedded, files, onEmbedNeeded, onOp
           } else if (event.type === 'delta') {
             received = true;
             setTurns((prev) => updateLast(prev, (t) => ({ ...t, content: t.content + event.text })));
+          } else if (event.type === 'step') {
+            // Text so far was narration before a tool call: it moves into the step
+            setTurns((prev) =>
+              updateLast(prev, (t) => ({
+                ...t,
+                content: '',
+                steps: [...(t.steps ?? []), { id: event.id, tool: event.tool, label: event.label, note: event.note || undefined }],
+              }))
+            );
+          } else if (event.type === 'step_done') {
+            setTurns((prev) =>
+              updateLast(prev, (t) => ({
+                ...t,
+                steps: (t.steps ?? []).map((s) =>
+                  s.id === event.id ? { ...s, summary: event.summary, isError: event.is_error } : s
+                ),
+              }))
+            );
+          } else if (event.type === 'reset') {
+            setTurns((prev) => updateLast(prev, (t) => ({ ...t, content: '' })));
           } else if (event.type === 'done') {
             // The final answer wins (on a refusal it replaces the partial text)
             setTurns((prev) => updateLast(prev, (t) => ({ ...t, content: event.answer, streaming: false })));
@@ -88,7 +120,8 @@ export default function AskTab({ projectId, embedded, files, onEmbedNeeded, onOp
             failure = event.message;
           }
         },
-        controller.signal
+        controller.signal,
+        { agent: deep }
       );
     } catch (err) {
       if (!controller.signal.aborted) failure = errorMessage(err, 'Could not get an answer.');
@@ -162,7 +195,7 @@ export default function AskTab({ projectId, embedded, files, onEmbedNeeded, onOp
                 {turn.content}
               </div>
             </div>
-          ) : turn.streaming && !turn.content ? (
+          ) : turn.streaming && !turn.content && !turn.steps?.length ? (
             <div key={i} className="flex items-center gap-3 text-sm text-gray-400">
               <div className="w-7 h-7 rounded-full bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center text-xs">🤖</div>
               <span className="flex gap-1">
@@ -170,12 +203,13 @@ export default function AskTab({ projectId, embedded, files, onEmbedNeeded, onOp
                 <span className="w-1.5 h-1.5 bg-gray-500 rounded-full animate-bounce [animation-delay:150ms]" />
                 <span className="w-1.5 h-1.5 bg-gray-500 rounded-full animate-bounce [animation-delay:300ms]" />
               </span>
-              Reading the code…
+              {deep ? 'Planning how to research this…' : 'Reading the code…'}
             </div>
           ) : (
             <div key={i} className="flex gap-3">
               <div className="w-7 h-7 shrink-0 rounded-full bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center text-xs">🤖</div>
               <div className="min-w-0 flex-1">
+                <ResearchSteps steps={turn.steps ?? []} active={Boolean(turn.streaming)} />
                 <Markdown
                   knownPaths={knownPaths}
                   streaming={turn.streaming}
@@ -183,7 +217,7 @@ export default function AskTab({ projectId, embedded, files, onEmbedNeeded, onOp
                 >
                   {turn.content}
                 </Markdown>
-                {turn.streaming && <StreamingCursor />}
+                {turn.streaming && turn.content && <StreamingCursor />}
                 {!turn.streaming && turn.sources && turn.sources.length > 0 && (
                   <SourceList sources={turn.sources} onOpen={setPeek} />
                 )}
@@ -207,6 +241,25 @@ export default function AskTab({ projectId, embedded, files, onEmbedNeeded, onOp
         }}
         className="flex items-end gap-3 px-6 py-4 border-t border-gray-800"
       >
+        <button
+          type="button"
+          onClick={toggleDeep}
+          disabled={asking}
+          aria-pressed={deep}
+          title={
+            deep
+              ? 'Deep research: Claude searches and reads the code over several steps before answering (slower, more thorough). Click for quick answers.'
+              : 'Quick answer: one search, then the answer. Click for deep research.'
+          }
+          className={`shrink-0 self-stretch flex flex-col items-center justify-center px-3 rounded-lg border text-xs transition-colors disabled:opacity-50 ${
+            deep
+              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+              : 'border-gray-700 text-gray-400 hover:text-gray-200'
+          }`}
+        >
+          <span aria-hidden>{deep ? '🔬' : '⚡'}</span>
+          {deep ? 'Deep' : 'Quick'}
+        </button>
         <textarea
           value={input}
           onChange={(e) => setInput(e.target.value)}

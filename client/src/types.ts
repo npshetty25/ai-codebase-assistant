@@ -177,6 +177,10 @@ export function isOverviewOutdated(project: Pick<Project, 'overview' | 'metadata
 export type AskStreamEvent =
   | { type: 'sources'; sources: AskSource[] }
   | { type: 'delta'; text: string }
+  // Deep (agent) mode: a tool call, its result, and "drop the text since the last step"
+  | { type: 'step'; id: string; tool: string; label: string; note: string }
+  | { type: 'step_done'; id: string; summary: string; is_error: boolean }
+  | { type: 'reset' }
   | { type: 'done'; answer: string; model: string; stop_reason: string | null }
   | { type: 'error'; status: number; message: string };
 
