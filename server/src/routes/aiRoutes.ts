@@ -8,6 +8,7 @@ import {
   askQuery,
   askQuestion,
   askQuestionStream,
+  generateOverview,
   runCppAnalysis,
 } from "../controllers/aiController";
 
@@ -36,6 +37,9 @@ router.post("/:projectId/question", askLimiter, askQuestion);
 
 /** POST /api/ask/:projectId/question/stream  Same, streamed as Server-Sent Events */
 router.post("/:projectId/question/stream", askLimiter, askQuestionStream);
+
+/** POST /api/ask/:projectId/overview/stream  Claude writes an architecture overview (editors; SSE) */
+router.post("/:projectId/overview/stream", askLimiter, generateOverview);
 
 /** POST /api/ask/:projectId/cpp-analyze  Run the native static analyzer */
 router.post("/:projectId/cpp-analyze", runCppAnalysis);

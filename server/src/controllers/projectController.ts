@@ -94,7 +94,7 @@ export const getProjects = asyncHandler(
     }
 
     const [projects, total] = await Promise.all([
-      Project.find(filter).select("-analysis").sort({ updatedAt: -1 }).skip(skip).limit(limit),
+      Project.find(filter).select("-analysis -overview").sort({ updatedAt: -1 }).skip(skip).limit(limit),
       Project.countDocuments(filter),
     ]);
 

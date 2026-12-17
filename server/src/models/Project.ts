@@ -36,6 +36,13 @@ export interface IProject extends Document {
     filesChangedAt?: Date;
   };
   analysis?: Record<string, unknown>;
+  /** Architecture overview written by Claude (Markdown with a Mermaid diagram) */
+  overview?: {
+    content: string;
+    model: string;
+    generatedAt: Date;
+    generatedBy?: Types.ObjectId;
+  };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -112,6 +119,18 @@ const projectSchema = new Schema<IProject>(
     },
     // Last result of the /analyze call, so the UI can show it after a reload
     analysis: { type: Schema.Types.Mixed },
+    overview: {
+      type: new Schema(
+        {
+          content: { type: String, required: true },
+          model: { type: String, required: true },
+          generatedAt: { type: Date, required: true },
+          generatedBy: { type: Schema.Types.ObjectId, ref: "User" },
+        },
+        { _id: false }
+      ),
+      default: undefined,
+    },
   },
   {
     timestamps: true,

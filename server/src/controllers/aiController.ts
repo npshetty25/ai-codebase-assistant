@@ -9,6 +9,7 @@ import {
   getAccessibleProject,
   askProjectQuestion,
   streamProjectQuestion,
+  streamProjectOverview,
   syncProjectIndex,
   projectFileSource,
   AskHistoryTurn,
@@ -169,10 +170,7 @@ export const askQuestionStream = asyncHandler(
     const history = parseHistory(req.body.history);
 
     // Stop asking Claude if the browser goes away
-    const abort = new AbortController();
-    res.on("close", () => {
-      if (!res.writableEnded) abort.abort();
-    });
+    const abort = abortOnClose(res);
 
     const events = await streamProjectQuestion(
       project,
@@ -180,20 +178,45 @@ export const askQuestionStream = asyncHandler(
       history,
       abort.signal
     );
+    await sendEvents(res, events, abort.signal);
+  }
+);
 
-    res.status(200).set({
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no", // tell nginx not to buffer
-    });
-    res.flushHeaders();
+/** Abort controller that fires when the browser goes away mid-response. */
+function abortOnClose(res: Response) {
+  const abort = new AbortController();
+  res.on("close", () => {
+    if (!res.writableEnded) abort.abort();
+  });
+  return abort;
+}
 
-    for await (const event of events) {
-      if (abort.signal.aborted) break;
-      res.write(`data: ${JSON.stringify(event)}\n\n`);
-    }
-    res.end();
+/** Send events as Server-Sent Events (`data: <JSON>` each). */
+async function sendEvents(res: Response, events: AsyncIterable<unknown>, signal: AbortSignal) {
+  res.status(200).set({
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-cache, no-transform",
+    Connection: "keep-alive",
+    "X-Accel-Buffering": "no", // tell nginx not to buffer
+  });
+  res.flushHeaders();
+
+  for await (const event of events) {
+    if (signal.aborted) break;
+    res.write(`data: ${JSON.stringify(event)}\n\n`);
+  }
+  res.end();
+}
+
+// ─── Architecture overview ───────────────────────────────────
+// Claude writes it from the file tree and key files; streamed as SSE like
+// the answers above, then saved on the project (returned by GET /projects/:id).
+export const generateOverview = asyncHandler(
+  async (req: Request, res: Response): Promise<void> => {
+    const project = await getAccessibleProject(req.params.projectId, req.user!._id, { minRole: "editor" });
+    const abort = abortOnClose(res);
+    const events = await streamProjectOverview(project, String(req.user!._id), abort.signal);
+    await sendEvents(res, events, abort.signal);
   }
 );
 

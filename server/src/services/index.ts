@@ -33,3 +33,5 @@ export {
 } from "./projectAccess";
 export type { ProjectRole } from "./projectAccess";
 export { askProjectQuestion, streamProjectQuestion } from "./askService";
+export { streamProjectOverview, pickOverviewFiles, overviewPriority } from "./overviewService";
+export type { OverviewEvent } from "./overviewService";
