@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 
 from app.models import AskRequest, AskResponse, AskSource
-from app.services import ask_question, prepare_question, stream_answer, AskError
+from app.services import ask_question, open_project, prepare_question, stream_answer, stream_agent_answer, AskError
 
 logger = logging.getLogger(__name__)
 
@@ -69,22 +69,33 @@ async def ask_stream(request: AskRequest):
       (`answer` is final: on a refusal it replaces the streamed text)
     - `{"type": "error", "status": 502, "message": "..."}` if it fails midway
 
+    With `agent: true`, Claude researches with tools over several steps first:
+    events are `step` / `step_done` for each tool call, `delta`, `reset` (drop
+    text since the last step), then `sources` and `done` (see
+    services/agent.py). `topK` is not used.
+
     A missing index is reported as a normal 404 before streaming starts.
     """
+    history = [t.model_dump() for t in request.history]
     try:
-        messages, sources = await prepare_question(
-            project_id=request.project_id,
-            project_name=request.project_name,
-            question=request.question,
-            history=[t.model_dump() for t in request.history],
-            top_k=request.top_k,
-        )
+        if request.agent:
+            view = await open_project(request.project_id)
+            events = stream_agent_answer(view, request.project_name, request.question, history)
+        else:
+            messages, sources = await prepare_question(
+                project_id=request.project_id,
+                project_name=request.project_name,
+                question=request.question,
+                history=history,
+                top_k=request.top_k,
+            )
+            events = stream_answer(messages, sources)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail=NO_INDEX)
 
     async def body() -> AsyncIterator[str]:
         try:
-            async for event in stream_answer(messages, sources):
+            async for event in events:
                 yield _line(event)
         except AskError as e:
             yield _line({"type": "error", "status": e.status_code, "message": e.message})

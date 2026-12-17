@@ -70,13 +70,8 @@ def build_context(results: list[dict]) -> str:
     return "\n\n".join(parts)
 
 
-def build_messages(
-    project_name: str,
-    question: str,
-    history: list[dict],
-    results: list[dict],
-) -> list[dict]:
-    """Conversation history followed by the new question with its sources."""
+def history_messages(history: list[dict]) -> list[dict]:
+    """Earlier turns as API messages: blank turns dropped, starting with a user turn."""
     messages: list[dict] = []
     for turn in history:
         if turn["role"] in ("user", "assistant") and turn["content"].strip():
@@ -85,6 +80,17 @@ def build_messages(
     # The API requires the conversation to start with a user turn
     while messages and messages[0]["role"] != "user":
         messages.pop(0)
+    return messages
+
+
+def build_messages(
+    project_name: str,
+    question: str,
+    history: list[dict],
+    results: list[dict],
+) -> list[dict]:
+    """Conversation history followed by the new question with its sources."""
+    messages = history_messages(history)
 
     if results:
         context = build_context(results)

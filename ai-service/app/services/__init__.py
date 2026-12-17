@@ -13,6 +13,7 @@ from .embedder import (
 )
 from .rag import ask_question, prepare_question, stream_answer, AskError
 from .overview import stream_overview
+from .agent import open_project, stream_agent_answer
 
 __all__ = [
     "analyze_codebase",
@@ -31,4 +32,6 @@ __all__ = [
     "stream_answer",
     "AskError",
     "stream_overview",
+    "open_project",
+    "stream_agent_answer",
 ]

@@ -152,6 +152,8 @@ class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
     history: list[HistoryTurn] = Field(default_factory=list, max_length=20)
     top_k: int = Field(alias="topK", default=8, ge=1, le=20)
+    # Research with tools over several steps (only /ask/stream)
+    agent: bool = False
 
 
 class AskSource(BaseModel):
