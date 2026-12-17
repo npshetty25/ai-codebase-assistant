@@ -169,18 +169,15 @@ async def prepare_question(
     return messages, sources
 
 
-async def stream_answer(messages: list[dict], sources: list[dict]) -> AsyncIterator[dict]:
-    """Ask Claude and yield events as the answer is written:
+async def stream_claude(system: str, messages: list[dict]) -> AsyncIterator[dict]:
+    """Stream one Claude reply as events:
 
-    - {"type": "sources", "sources": [...]}   first, before any text
     - {"type": "delta", "text": "..."}        each new piece of text
     - {"type": "done", "answer", "model", "stop_reason"}   last; `answer` is
       authoritative (on a refusal it replaces the streamed text)
 
     Raises AskError on failure, possibly after some deltas were sent.
     """
-    yield {"type": "sources", "sources": sources}
-
     try:
         # `fallbacks: "default"` retries on another model if a safety
         # classifier declines. A decline mid-answer continues on the same
@@ -188,7 +185,7 @@ async def stream_answer(messages: list[dict], sources: list[dict]) -> AsyncItera
         async with _get_client().beta.messages.stream(
             model=settings.CLAUDE_MODEL,
             max_tokens=settings.CLAUDE_MAX_TOKENS,
-            system=SYSTEM_PROMPT,
+            system=system,
             messages=messages,
             output_config={"effort": settings.CLAUDE_EFFORT},
             betas=["server-side-fallback-2026-07-01"],
@@ -215,6 +212,17 @@ async def stream_answer(messages: list[dict], sources: list[dict]) -> AsyncItera
         "model": message.model,
         "stop_reason": message.stop_reason,
     }
+
+
+async def stream_answer(messages: list[dict], sources: list[dict]) -> AsyncIterator[dict]:
+    """Ask Claude and yield events as the answer is written: first
+    {"type": "sources", "sources": [...]}, then the events of stream_claude.
+
+    Raises AskError on failure, possibly after some deltas were sent.
+    """
+    yield {"type": "sources", "sources": sources}
+    async for event in stream_claude(SYSTEM_PROMPT, messages):
+        yield event
 
 
 async def ask_question(
