@@ -17,6 +17,7 @@ Upload a codebase as a `.zip`, browse it, search it in plain English, and ask Cl
 - **🗺️ Overview**: Claude reads the README, manifests, entry points and file tree and writes a guide to the project: what it is, its tech stack, an architecture diagram (Mermaid, drawn in the page), the key components, how the main flows work and where to start reading. Generated once by an editor and saved for the whole team; the project opens on it.
 - **📁 Browse**: folder tree with filter, syntax-highlighted viewer with line numbers, deep links to `?file=…&lines=…`.
 - **🤖 Ask AI**: retrieval-augmented Q&A with Claude. Answers stream in as they're written and cite `path:start-end`. Clicking a citation (or a file path) opens the code in a panel **beside** the answer, with the cited lines highlighted, so you can check it without losing your place.
+- **🔬 Deep research** (Ask AI's default): instead of answering from one search, Claude researches the code first. It runs semantic searches, looks for exact names, lists folders and reads whole files, over up to 8 rounds, then answers. You watch each step and its result as it happens, and the steps fold into one line when the answer arrives. Switch to **⚡ Quick** for a faster answer from a single search.
 - **⌨️ Command palette**: press **Ctrl/⌘ K** to jump to any project, tab or file by typing a few letters (fuzzy match), **?** for every shortcut, **Alt+1…7** to switch tabs.
 - **🔍 Semantic search**: natural-language search over code using sentence-transformers and FAISS. Re-indexing embeds only files that were added, changed or deleted (tracked by content hash), and the project shows "Index outdated" when files changed since.
 - **📊 Analysis**: language breakdown and size metrics, saved with the project.
@@ -39,6 +40,8 @@ Upload a codebase as a `.zip`, browse it, search it in plain English, and ask Cl
 ```
 
 **How Ask AI works:** the question is embedded and the 8 most similar code chunks (40-line windows) are pulled from the project's FAISS index. Those chunks and the recent conversation go to Claude (`claude-opus-5-5` by default), which answers with citations.
+
+**How Deep research works:** Claude gets four read-only tools over the project's index: `search_code` (semantic search), `find_text` (exact text, case-insensitive), `list_files` and `read_file` (up to 400 numbered lines). The ai-service runs the tool loop itself, so the code never leaves your servers except as tool results sent to Claude. Each step is streamed to the browser. Limits: 8 tool rounds, 12,000 characters per result and 200,000 in total; after that Claude must answer with what it found. The tools read the index, so they see the files as of the last embed. Chat answers (`@ai`) use the quick mode.
 
 **How streaming works:** the ai-service streams Claude's text as newline-delimited JSON (`POST /ask/stream`). The Node server relays it to the Ask tab as Server-Sent Events and to the chat room as Socket.io events. Every stream starts with the sources, then sends text pieces, and ends with `done`, whose `answer` is final. On a refusal that answer replaces the partial text. If the browser goes away, the server cancels the request to Claude.
 
@@ -128,13 +131,14 @@ All routes are under `/api` and need a session except register, login and logout
 | `POST` | `/ask/:id/embed` | Build or update the search index (editor). Re-embeds only changed files; `{ "full": true }` rebuilds it |
 | `POST` | `/ask/:id/query` | Semantic search `{ query, topK }` |
 | `POST` | `/ask/:id/question` | Ask Claude `{ question, history? }`, whole answer at once |
-| `POST` | `/ask/:id/question/stream` | Same body; Server-Sent Events, see below |
+| `POST` | `/ask/:id/question/stream` | Same body, plus `agent: true` for Deep research; Server-Sent Events, see below |
 | `POST` | `/ask/:id/overview/stream` | Claude writes the architecture overview (editor; SSE like answers; saved on the project and returned by `GET /projects/:id`) |
 | `POST` | `/ask/:id/cpp-analyze` | Run the C++ analyzer |
 | `GET` / `POST` | `/chat/:id/history`, `/chat/:id/message` | Chat over REST |
 
 **Streamed answers** (`/ask/:id/question/stream`): each SSE message is `data: <JSON>`, one of
 `{type:"sources", sources}`, `{type:"delta", text}` (many), `{type:"done", answer, model, stop_reason}` or `{type:"error", status, message}`.
+With `agent: true` there are also `{type:"step", id, tool, label, note}` when Claude calls a tool (`note` is any text it wrote before the call; the client clears the answer text so far, since it was narration), `{type:"step_done", id, summary, is_error}` with the result, and `{type:"reset"}` (drop the text since the last step; a turn is being retried). `sources` (every place Claude searched or read) comes just before `done` instead of first.
 Problems found before streaming starts (no access, not indexed, AI service down) come back as normal JSON errors.
 The overview stream sends the same events without `sources`; its `done` also carries `generatedAt`. Only a finished overview is saved (not a stopped or refused one).
 
