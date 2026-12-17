@@ -14,8 +14,10 @@ Upload a codebase as a `.zip`, browse it, search it in plain English, and ask Cl
 - **📦 Upload**: `.zip` up to 50 MB. Skips `node_modules`, build output and `.env` files, and refuses unsafe archive paths.
 - **🐙 GitHub import**: paste a public repo link (optionally a branch or tag). The repo's zip is downloaded (max 50 MB) and goes through the same checks as an upload.
 - **🔄 Keep it current**: editors can **Sync from GitHub** (same or another branch) or **Upload a new version** as a zip. Only added, changed and removed files are written, and the search index is updated for just those files.
+- **🗺️ Overview**: Claude reads the README, manifests, entry points and file tree and writes a guide to the project: what it is, its tech stack, an architecture diagram (Mermaid, drawn in the page), the key components, how the main flows work and where to start reading. Generated once by an editor and saved for the whole team; the project opens on it.
 - **📁 Browse**: folder tree with filter, syntax-highlighted viewer with line numbers, deep links to `?file=…&lines=…`.
-- **🤖 Ask AI**: retrieval-augmented Q&A with Claude. Answers stream in as they're written, cite `path:start-end`, and each citation opens the code.
+- **🤖 Ask AI**: retrieval-augmented Q&A with Claude. Answers stream in as they're written and cite `path:start-end`. Clicking a citation (or a file path) opens the code in a panel **beside** the answer, with the cited lines highlighted, so you can check it without losing your place.
+- **⌨️ Command palette**: press **Ctrl/⌘ K** to jump to any project, tab or file by typing a few letters (fuzzy match), **?** for every shortcut, **Alt+1…7** to switch tabs.
 - **🔍 Semantic search**: natural-language search over code using sentence-transformers and FAISS. Re-indexing embeds only files that were added, changed or deleted (tracked by content hash), and the project shows "Index outdated" when files changed since.
 - **📊 Analysis**: language breakdown and size metrics, saved with the project.
 - **🧪 Code quality**: a native C++ analyzer flags unused variables, long functions and complex files.
@@ -90,9 +92,10 @@ npm run dev                       # VITE_SERVER_URL in client/.env if the server
 ## 🧪 Tests
 
 ```bash
-cd server && npm test              # zip safety, rate limiting
-cd ai-service && pytest -q         # chunking, RAG prompt/response handling, API auth
-cd client && npm run build         # type-check + build
+cd server && npm test              # access control, zip safety, sync, streaming, overview, …
+cd ai-service && pytest -q         # chunking, index updates, RAG and overview prompts, API auth
+cd client && npm test              # palette matching
+cd client && npm run lint && npm run build   # lint, type-check + build
 ```
 CI runs all of these plus a C++ build on every push (`.github/workflows/ci.yml`).
 
@@ -126,12 +129,14 @@ All routes are under `/api` and need a session except register, login and logout
 | `POST` | `/ask/:id/query` | Semantic search `{ query, topK }` |
 | `POST` | `/ask/:id/question` | Ask Claude `{ question, history? }`, whole answer at once |
 | `POST` | `/ask/:id/question/stream` | Same body; Server-Sent Events, see below |
+| `POST` | `/ask/:id/overview/stream` | Claude writes the architecture overview (editor; SSE like answers; saved on the project and returned by `GET /projects/:id`) |
 | `POST` | `/ask/:id/cpp-analyze` | Run the C++ analyzer |
 | `GET` / `POST` | `/chat/:id/history`, `/chat/:id/message` | Chat over REST |
 
 **Streamed answers** (`/ask/:id/question/stream`): each SSE message is `data: <JSON>`, one of
 `{type:"sources", sources}`, `{type:"delta", text}` (many), `{type:"done", answer, model, stop_reason}` or `{type:"error", status, message}`.
 Problems found before streaming starts (no access, not indexed, AI service down) come back as normal JSON errors.
+The overview stream sends the same events without `sources`; its `done` also carries `generatedAt`. Only a finished overview is saved (not a stopped or refused one).
 
 **Socket.io events:** client sends `chat:join`, `chat:leave`, `chat:message`, `chat:typing`, `chat:stop-typing`. Server sends `chat:message`, `chat:room-info`, `chat:user-joined`, `chat:user-left`, `chat:typing`, `chat:stop-typing`, `chat:ai-thinking`, `chat:ai-error`, `chat:error`, plus, for `@ai` answers, `chat:ai-start` `{streamId, sources}` and `chat:ai-delta` `{streamId, text}`. The saved AI message then arrives as `chat:message` with the same `streamId` and replaces the streamed text. `chat:removed` `{projectId, message}` tells a socket it lost access: the user was removed, or the project was deleted.
 
@@ -140,7 +145,7 @@ Problems found before streaming starts (no access, not indexed, AI service down)
 | Role | Can do |
 |---|---|
 | viewer | open the project and its files, search, Ask AI, run the quality check, chat |
-| editor | everything a viewer can, plus edit details, add files, analyze, (re)index |
+| editor | everything a viewer can, plus edit details, add files, analyze, (re)index, generate the overview |
 | owner | everything, plus delete the project and manage members and invites |
 
 Invites are addressed to an email; nothing is mailed. The invite appears on the dashboard of whoever signs in with that address, including someone who registers later. No access gives 404, so project IDs can't be probed. Too low a role gives 403.
