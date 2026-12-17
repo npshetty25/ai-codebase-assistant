@@ -407,3 +407,30 @@ def search_embeddings(project_id: str, query: str, top_k: int = 5) -> list[dict]
             }
         )
     return results
+
+
+def project_documents(project_id: str) -> dict[str, dict]:
+    """The project's files as the index last saw them, rebuilt from chunks:
+    {path: {"language": str, "lines": [str, ...]}}. Lines no chunk covers
+    (blank stretches the chunker skips) come back empty, so line numbers
+    match the original file. Raises FileNotFoundError without an index.
+    """
+    state = _load_state(_check_id(project_id))
+    docs: dict[str, dict] = {}
+    for meta in state.chunks.values():
+        doc = docs.setdefault(meta["path"], {"language": meta.get("language", ""), "lines": {}})
+        for offset, line in enumerate(meta["content"].split("\n")):
+            doc["lines"][meta["start_line"] + offset] = line
+    # Files with no chunks (blank) are listed too, as empty files
+    for path in state.files:
+        docs.setdefault(path, {"language": "", "lines": {}})
+
+    result = {}
+    for path, doc in docs.items():
+        numbered = doc["lines"]
+        last = max(numbered, default=0)
+        result[path] = {
+            "language": doc["language"],
+            "lines": [numbered.get(n, "") for n in range(1, last + 1)],
+        }
+    return result

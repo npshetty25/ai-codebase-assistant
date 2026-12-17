@@ -255,3 +255,23 @@ def test_api_embed_rejects_projects_without_code(model):
     assert r.status_code == 400
     r = client.post("/embed", json={"projectId": "p5", "files": [file("e.py", "  \n")]})
     assert r.status_code == 400
+
+
+def test_project_documents_rebuild_files_with_their_line_numbers(model):
+    # A long blank stretch in the middle is skipped by the chunker
+    content = "\n".join([f"line {i}" for i in range(1, 46)] + [""] * 90 + ["tail 1", "tail 2"])
+    files = [file("long.py", content), file("blank.py", "\n\n"), file("a.py", code("alpha"))]
+    embedder.rebuild_index("docs", files)
+
+    docs = embedder.project_documents("docs")
+
+    assert set(docs) == {"long.py", "blank.py", "a.py"}
+    assert docs["long.py"]["lines"] == content.split("\n")
+    assert docs["long.py"]["language"] == "python"
+    assert docs["blank.py"]["lines"] == []
+    assert docs["a.py"]["lines"] == code("alpha").split("\n")
+
+
+def test_project_documents_need_an_index(model):
+    with pytest.raises(FileNotFoundError):
+        embedder.project_documents("missing")
