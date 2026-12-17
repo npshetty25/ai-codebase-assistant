@@ -79,6 +79,28 @@ describe("streamProjectQuestion", () => {
     expect(vi.mocked(aiService.askStream).mock.calls[0][0].question).toBe("hi");
   });
 
+  it("asks for agent mode only when requested, and relays step events", async () => {
+    vi.spyOn(aiService, "askStream")
+      .mockResolvedValueOnce(events({ type: "done", answer: "a", model: "m", stop_reason: "end_turn" }))
+      .mockResolvedValueOnce(
+        events(
+          { type: "step", id: "t1", tool: "read_file", label: "Read a.ts", note: "" },
+          { type: "step_done", id: "t1", summary: "lines 1–3 of 3", is_error: false },
+          { type: "reset" },
+          { type: "delta", text: "A" },
+          { type: "sources", sources: [] },
+          { type: "done", answer: "A", model: "m", stop_reason: "end_turn" }
+        )
+      );
+    await collect(await streamProjectQuestion(project, "hi"));
+    const out = await collect(await streamProjectQuestion(project, "hi", [], undefined, { agent: true }));
+
+    const calls = vi.mocked(aiService.askStream).mock.calls;
+    expect(calls[0][0]).not.toHaveProperty("agent");
+    expect(calls[1][0].agent).toBe(true);
+    expect(out.map((e) => e.type)).toEqual(["step", "step_done", "reset", "delta", "sources", "done"]);
+  });
+
   it("turns a connection failure into a readable error before streaming", async () => {
     vi.spyOn(aiService, "askStream").mockRejectedValue(
       Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" })

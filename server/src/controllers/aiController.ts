@@ -176,7 +176,8 @@ export const askQuestionStream = asyncHandler(
       project,
       String(req.body.question ?? ""),
       history,
-      abort.signal
+      abort.signal,
+      { agent: req.body.agent === true }
     );
     await sendEvents(res, events, abort.signal);
   }

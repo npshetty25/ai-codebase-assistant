@@ -81,7 +81,8 @@ export async function streamProjectQuestion(
   project: IProject,
   question: string,
   history: AskHistoryTurn[] = [],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options: { agent?: boolean } = {}
 ): Promise<AsyncGenerator<AskStreamEvent>> {
   const q = validateQuestion(project, question);
 
@@ -94,6 +95,7 @@ export async function streamProjectQuestion(
         question: q,
         history: clipHistory(history),
         topK: 8,
+        ...(options.agent ? { agent: true } : {}),
       },
       signal
     );

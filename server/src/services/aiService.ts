@@ -93,6 +93,11 @@ export interface AskResponse {
 export type AskStreamEvent =
   | { type: "sources"; sources: AskSource[] }
   | { type: "delta"; text: string }
+  // Agent mode only: a tool call (note = text written before it), its result,
+  // and "drop the text streamed since the last step" (a turn is being retried)
+  | { type: "step"; id: string; tool: string; label: string; note: string }
+  | { type: "step_done"; id: string; summary: string; is_error: boolean }
+  | { type: "reset" }
   | { type: "done"; answer: string; model: string; stop_reason: string | null }
   | { type: "error"; status: number; message: string };
 
@@ -114,6 +119,8 @@ export interface AskRequestBody {
   question: string;
   history?: AskHistoryTurn[];
   topK?: number;
+  /** Let Claude research with tools over several steps (streaming only) */
+  agent?: boolean;
 }
 
 /**
