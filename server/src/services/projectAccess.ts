@@ -55,12 +55,8 @@ export async function getProjectAccess(
     throw ApiError.notFound("Project not found.");
   }
 
-  let query = Project.findOne({ _id: projectId, ...accessibleProjectsFilter(userId) });
-  if (options.withStoragePath) {
-    query = query.select("+storagePath");
-  }
-
-  const project = await query;
+  const query = Project.findOne({ _id: projectId, ...accessibleProjectsFilter(userId) });
+  const project = await (options.withStoragePath ? query.select("+storagePath") : query);
   const role = project ? roleOf(project, userId) : null;
   if (!project || !role) {
     throw ApiError.notFound("Project not found.");
