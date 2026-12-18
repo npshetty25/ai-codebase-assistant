@@ -1,0 +1,50 @@
+# Render Blueprint: free hosting, no card. Step-by-step: deploy/DEPLOY.md
+#
+#   aica-app  the website + API + C++ analyzer (one Docker image)
+#   aica-ai   the Python AI service (keyword search + Groq)
+#   database  MongoDB Atlas free cluster (not on Render: paste its URI)
+#
+# Free web services sleep after 15 minutes without visitors; the first visit
+# after that takes about a minute while they start again.
+
+services:
+  - type: web
+    name: aica-app
+    runtime: docker
+    plan: free
+    dockerfilePath: ./deploy/render/app.Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: MONGO_URI
+        sync: false # Atlas connection string, e.g. mongodb+srv://user:pass@cluster0.xxxxx.mongodb.net/aica
+      - key: AI_SERVICE_URL
+        sync: false # the aica-ai address, e.g. https://aica-ai.onrender.com
+      - key: AI_SERVICE_TOKEN
+        fromService:
+          type: web
+          name: aica-ai
+          envVarKey: AI_SERVICE_TOKEN
+      - key: JWT_SECRET
+        generateValue: true
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: COOKIE_SAMESITE
+        value: lax
+      - key: GITHUB_TOKEN
+        sync: false # optional: raises GitHub's import limit
+
+  - type: web
+    name: aica-ai
+    runtime: docker
+    plan: free
+    dockerfilePath: ./ai-service/Dockerfile
+    dockerContext: ./ai-service
+    healthCheckPath: /health
+    envVars:
+      - key: GROQ_API_KEY
+        sync: false # free at https://console.groq.com/keys
+      - key: MONGO_URI
+        sync: false # the same Atlas connection string
+      - key: AI_SERVICE_TOKEN
+        generateValue: true
