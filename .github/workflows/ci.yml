@@ -33,13 +33,19 @@ jobs:
   ai-service:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: ai-service } }
+    # A real MongoDB for the index store test
+    services:
+      mongo:
+        image: mongo:7
+        ports: ["27017:27017"]
+    env:
+      TEST_MONGO_URI: mongodb://localhost:27017/ci-index-test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      # The tests mock the embedding model and the language model, so torch and
-      # sentence-transformers aren't needed here. FAISS is real (index tests).
-      - run: pip install fastapi pydantic python-dotenv numpy httpx openai faiss-cpu pytest
+      # The tests fake the language model; everything else is real
+      - run: pip install -r requirements.txt pytest
       - run: pytest -q
 
   cpp-analyzer:

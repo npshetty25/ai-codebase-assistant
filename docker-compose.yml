@@ -22,7 +22,7 @@ services:
       LLM_MODEL: ${LLM_MODEL:-openai/gpt-oss-120b}
       LLM_CONTEXT_CHARS: ${LLM_CONTEXT_CHARS:-20000}
     volumes:
-      - ai-data:/data # FAISS indexes + downloaded embedding model
+      - ai-data:/data # search indexes (when MONGO_URI isn't set)
     # Not published: only the server talks to it, over the compose network
 
   server:
