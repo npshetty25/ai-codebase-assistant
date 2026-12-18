@@ -115,7 +115,7 @@ export const askQuery = asyncHandler(
 
     const project = await getAccessibleProject(req.params.projectId, req.user!._id);
     if (!project.metadata.embeddedAt) {
-      throw ApiError.badRequest("No embeddings found for this project. Please run embed first.");
+      throw ApiError.badRequest("This project isn't indexed yet. Open the Search tab and click \"Index project\" first.");
     }
 
     try {

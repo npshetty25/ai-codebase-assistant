@@ -14,6 +14,7 @@ interface EnvConfig {
   CLIENT_URL: string;
   CPP_ANALYZER_PATH: string;
   UPLOAD_DIR: string;
+  CLIENT_DIR: string;
   GITHUB_TOKEN: string;
   GITHUB_API_URL: string;
   COOKIE_SAMESITE: string;
@@ -36,9 +37,13 @@ export const env: EnvConfig = {
   JWT_EXPIRES_IN: getEnv("JWT_EXPIRES_IN", "7d"),
   AI_SERVICE_URL: getEnv("AI_SERVICE_URL", "http://localhost:8000"),
   AI_SERVICE_TOKEN: getEnv("AI_SERVICE_TOKEN", ""),
-  CLIENT_URL: getEnv("CLIENT_URL", "http://localhost:5173"),
+  // Render sets RENDER_EXTERNAL_URL: when the server also serves the app, that's its address
+  CLIENT_URL: getEnv("CLIENT_URL", process.env.RENDER_EXTERNAL_URL || "http://localhost:5173"),
   CPP_ANALYZER_PATH: getEnv("CPP_ANALYZER_PATH", ""),
   UPLOAD_DIR: getEnv("UPLOAD_DIR", ""),
+  // Optional: folder with the built client (client/dist). When set, the server
+  // serves the app too, so app and API share one address (single-service hosting).
+  CLIENT_DIR: getEnv("CLIENT_DIR", ""),
   // Optional: raises GitHub's limit for imports from 60 to 5000 requests/hour
   GITHUB_TOKEN: getEnv("GITHUB_TOKEN", ""),
   GITHUB_API_URL: getEnv("GITHUB_API_URL", "https://api.github.com"),

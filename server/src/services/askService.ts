@@ -34,7 +34,7 @@ function validateQuestion(project: IProject, question: string): string {
   }
   if (!project.metadata?.embeddedAt) {
     throw ApiError.badRequest(
-      "This project isn't indexed yet. Open the Search tab and click \"Generate Embeddings\" first."
+      "This project isn't indexed yet. Open the Search tab and click \"Index project\" first."
     );
   }
   return q;

@@ -51,8 +51,8 @@ async def require_internal_token(x_internal_token: str | None = Header(default=N
 app = FastAPI(
     title="AI Codebase Assistant — AI Engine",
     description=(
-        "Analyzes codebases, generates embeddings, performs semantic search "
-        "over source code, and answers questions about it with a language model."
+        "Analyzes codebases, indexes and searches their source code, and "
+        "answers questions about it with a language model."
     ),
     version="1.1.0",
     docs_url="/docs",

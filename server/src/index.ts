@@ -1,11 +1,14 @@
 import express from "express";
 import cors from "cors";
+import fs from "fs";
 import http from "http";
+import path from "path";
 import { Server as SocketIOServer } from "socket.io";
 import { env, connectDB } from "./config";
 import routes from "./routes";
 import { errorHandler } from "./middlewares";
 import { initializeSockets } from "./sockets";
+import { aiService } from "./services";
 
 // ─── Express App ─────────────────────────────────────────────
 const app = express();
@@ -43,6 +46,24 @@ app.get("/api/health", (_req, res) => {
 // ─── API Routes ──────────────────────────────────────────────
 app.use("/api", routes);
 
+// ─── The app itself (optional, see CLIENT_DIR) ───────────────
+if (env.CLIENT_DIR) {
+  const clientDir = path.resolve(env.CLIENT_DIR);
+  const indexHtml = path.join(clientDir, "index.html");
+  if (fs.existsSync(indexHtml)) {
+    // Hashed build files never change
+    app.use("/assets", express.static(path.join(clientDir, "assets"), { immutable: true, maxAge: "1y" }));
+    app.use(express.static(clientDir, { index: false }));
+    // Single-page app: other pages load index.html and React Router takes over
+    app.get(/^\/(?!api(?:\/|$)|socket\.io(?:\/|$)).*/, (_req, res) => {
+      res.setHeader("Cache-Control", "no-cache");
+      res.sendFile(indexHtml);
+    });
+  } else {
+    console.warn(`CLIENT_DIR is set but ${indexHtml} doesn't exist: not serving the app.`);
+  }
+}
+
 // ─── 404 Handler ─────────────────────────────────────────────
 app.use((_req, res) => {
   res.status(404).json({
@@ -72,6 +93,7 @@ const start = async () => {
 ║   🤖 AI Service:  ${env.AI_SERVICE_URL.padEnd(30)}║
 ╚══════════════════════════════════════════════════╝
     `);
+    aiService.wake();
   });
 };
 

@@ -166,6 +166,18 @@ export class AIServiceClient {
     });
   }
 
+  /**
+   * Wake the AI service up without waiting for it. Free hosts put idle
+   * services to sleep and take up to a minute to start them, so the server
+   * pings it as soon as it starts itself, before anyone asks a question.
+   */
+  wake(): void {
+    this.http
+      .get("/health", { timeout: 120000 })
+      .then(() => console.log("🤖 AI service is up"))
+      .catch((err) => console.warn(`AI service didn't answer: ${err.message}`));
+  }
+
   async isHealthy(): Promise<boolean> {
     try {
       const res = await this.http.get("/health", { timeout: 5000 });
