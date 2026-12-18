@@ -17,9 +17,9 @@ Upload a codebase as a `.zip`, browse it, search it in plain English, and ask an
 - **🗺️ Overview**: the AI reads the README, manifests, entry points and file tree and writes a guide to the project: what it is, its tech stack, an architecture diagram (Mermaid, drawn in the page), the key components, how the main flows work and where to start reading. Generated once by an editor and saved for the whole team; the project opens on it.
 - **📁 Browse**: folder tree with filter, syntax-highlighted viewer with line numbers, deep links to `?file=…&lines=…`.
 - **🤖 Ask AI**: retrieval-augmented Q&A with a free open model (`openai/gpt-oss-120b` on Groq by default). Answers stream in as they're written and cite `path:start-end`. Clicking a citation (or a file path) opens the code in a panel **beside** the answer, with the cited lines highlighted, so you can check it without losing your place.
-- **🔬 Deep research** (a toggle in Ask AI): instead of answering from one search, the AI researches the code first. It runs semantic searches, looks for exact names, lists folders and reads files, over up to 6 rounds, then answers. You watch each step and its result as it happens, and the steps fold into one line when the answer arrives. **⚡ Quick** (one search, then the answer) is the default, because a deep answer makes several requests and free plans limit them.
+- **🔬 Deep research** (a toggle in Ask AI): instead of answering from one search, the AI researches the code first. It runs keyword searches, looks for exact names, lists folders and reads files, over up to 6 rounds, then answers. You watch each step and its result as it happens, and the steps fold into one line when the answer arrives. **⚡ Quick** (one search, then the answer) is the default, because a deep answer makes several requests and free plans limit them.
 - **⌨️ Command palette**: press **Ctrl/⌘ K** to jump to any project, tab or file by typing a few letters (fuzzy match), **?** for every shortcut, **Alt+1…7** to switch tabs.
-- **🔍 Semantic search**: natural-language search over code using sentence-transformers and FAISS. Re-indexing embeds only files that were added, changed or deleted (tracked by content hash), and the project shows "Index outdated" when files changed since.
+- **🔍 Code search**: keyword search (BM25) over code that understands identifiers: `getUserToken` and `get_user_token` both match "user token", and "auth" finds "authentication". It runs without an embedding model, so the AI service needs only about 150 MB of RAM. Re-indexing touches only files that were added, changed or deleted (tracked by content hash), and the project shows "Index outdated" when files changed since.
 - **📊 Analysis**: language breakdown and size metrics, saved with the project.
 - **🧪 Code quality**: a native C++ analyzer flags unused variables, long functions and complex files.
 - **💬 Team chat**: real-time Socket.io rooms per project. Tick **Ask AI**, or start a message with `@ai`, and the AI's answer streams into the room for everyone.
@@ -32,18 +32,19 @@ Upload a codebase as a `.zip`, browse it, search it in plain English, and ask an
 ┌──────────────┐  HTTP + WS   ┌─────────────────────┐   HTTP (token)   ┌──────────────────────┐
 │ React client │ ───────────► │ Node/Express server │ ───────────────► │ Python FastAPI       │
 │ Vite  :5173  │              │ + Socket.io  :5000  │                  │ ai-service  :8000    │
-└──────────────┘              └─────────┬───────────┘                  │ sentence-transformers│
-                                        │ spawn                        │ FAISS · Groq (LLM)   │
-                                        ├──────────► cpp-analyzer      └──────────────────────┘
-                                        ▼
-                                     MongoDB  (users, projects, projectfiles, chatmessages)
+└──────────────┘              └─────────┬───────────┘                  │ keyword search (BM25)│
+                                        │ spawn                        │ Groq (LLM)           │
+                                        ├──────────► cpp-analyzer      └──────────┬───────────┘
+                                        ▼                                         │
+                                     MongoDB ◄────────────────────────────────────┘
+                   (users, projects, projectfiles, chatmessages, search indexes)
 ```
 
-**How Ask AI works:** the question is embedded and the 8 most similar code chunks (40-line windows) are pulled from the project's FAISS index. Those chunks and the recent conversation go to the language model, which answers with citations.
+**How Ask AI works:** the question's meaningful words (common English words dropped) pick the 8 best-matching code chunks (40-line windows) from the project's search index. A vague question with no matches still gets the README and the start of files. Those chunks and the recent conversation go to the language model, which answers with citations.
 
 **The AI is free:** by default it is `openai/gpt-oss-120b` on [Groq](https://console.groq.com)'s free tier: sign up, create a key at https://console.groq.com/keys and set `GROQ_API_KEY`. No card is needed. The ai-service talks to it through the OpenAI-compatible chat completions API, so any provider that speaks it works by changing `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` (for example a local [Ollama](https://ollama.com): `http://localhost:11434/v1`, key `ollama`, a model like `qwen3:8b`). Free tiers have tight limits. For this model Groq's docs listed about 8,000 tokens a minute and 200,000 a day at the time of writing (check your account's limits page). So each request is capped by `LLM_CONTEXT_CHARS` (20,000 characters by default), the client waits and retries when Groq asks it to, and a used-up quota shows a clear message. Raise `LLM_CONTEXT_CHARS` on a paid plan or a local model.
 
-**How Deep research works:** the model gets four read-only tools (function calling) over the project's index: `search_code` (semantic search), `find_text` (exact text, case-insensitive), `list_files` and `read_file` (up to 200 numbered lines). The ai-service runs the tool loop itself, so the code never leaves your servers except as tool results sent to the model. Each step is streamed to the browser. Limits: 6 tool rounds; each result is capped at a quarter of `LLM_CONTEXT_CHARS` and all results together at `LLM_CONTEXT_CHARS`; after that the model must answer with what it found. The tools read the index, so they see the files as of the last embed. Chat answers (`@ai`) use the quick mode.
+**How Deep research works:** the model gets four read-only tools (function calling) over the project's index: `search_code` (keyword search), `find_text` (exact text, case-insensitive), `list_files` and `read_file` (up to 200 numbered lines). The ai-service runs the tool loop itself, so the code never leaves your servers except as tool results sent to the model. Each step is streamed to the browser. Limits: 6 tool rounds; each result is capped at a quarter of `LLM_CONTEXT_CHARS` and all results together at `LLM_CONTEXT_CHARS`; after that the model must answer with what it found. The tools read the index, so they see the files as of the last index. Chat answers (`@ai`) use the quick mode.
 
 **How streaming works:** the ai-service streams the model's text as newline-delimited JSON (`POST /ask/stream`). The Node server relays it to the Ask tab as Server-Sent Events and to the chat room as Socket.io events. Every stream starts with the sources, then sends text pieces, and ends with `done`, whose `answer` is final. If the provider's content filter stops an answer, that answer replaces the partial text. If the browser goes away, the server cancels the request to the model.
 
@@ -54,15 +55,13 @@ cp .env.example .env    # fill in GROQ_API_KEY (free), JWT_SECRET, AI_SERVICE_TO
 docker compose up --build
 ```
 
-Open http://localhost:5173. The first "Generate Embeddings" downloads the embedding model (~90 MB).
+Open http://localhost:5173.
 
-### Host it for free
+### Host it for free (no card)
 
-`docker-compose.prod.yml` adds [Caddy](https://caddyserver.com) in front of everything: one HTTPS domain, an automatic certificate, and only ports 80/443 open. [deploy/DEPLOY.md](deploy/DEPLOY.md) walks through running it on an Oracle Cloud **Always Free** Arm server (2 cores, 12 GB RAM, $0). No domain needed: `<your-ip>.sslip.io` works.
+[`render.yaml`](render.yaml) deploys the app to [Render](https://render.com)'s free plan with a free [MongoDB Atlas](https://www.mongodb.com/atlas) database: two web services (the website with the API, and the AI service), no card needed. Everything is stored in MongoDB, so restarts lose nothing. Free services sleep after 15 minutes idle, and the first visit after that takes about a minute. Step by step: [deploy/DEPLOY.md](deploy/DEPLOY.md).
 
-```bash
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
-```
+On your own server, `docker-compose.prod.yml` adds [Caddy](https://caddyserver.com) for HTTPS on one domain (same guide).
 
 ## 🛠 Local development
 
@@ -139,7 +138,7 @@ All routes are under `/api` and need a session except register, login and logout
 | `POST` | `/invites/:inviteId/accept`, `/invites/:inviteId/decline` | Answer an invite |
 | `POST` | `/ask/:id/analyze` | Language and size summary (editor) |
 | `POST` | `/ask/:id/embed` | Build or update the search index (editor). Re-embeds only changed files; `{ "full": true }` rebuilds it |
-| `POST` | `/ask/:id/query` | Semantic search `{ query, topK }` |
+| `POST` | `/ask/:id/query` | Code search `{ query, topK }` |
 | `POST` | `/ask/:id/question` | Ask the AI `{ question, history? }`, whole answer at once |
 | `POST` | `/ask/:id/question/stream` | Same body, plus `agent: true` for Deep research; Server-Sent Events, see below |
 | `POST` | `/ask/:id/overview/stream` | The AI writes the architecture overview (editor; SSE like answers; saved on the project and returned by `GET /projects/:id`) |
@@ -173,13 +172,15 @@ Invites are addressed to an email; nothing is mailed. The invite appears on the 
 | `LLM_CONTEXT_CHARS` | ai-service | `20000` | Rough characters per request (code excerpts, history, tool results, overview files). Sized for Groq's free tier; raise it on bigger plans |
 | `LLM_MAX_TOKENS` / `LLM_REASONING_EFFORT` | ai-service | `4096` / `low` | Reply cap (reasoning included) and effort for reasoning models; set effort empty for models without it |
 | `AI_SERVICE_TOKEN` | server + ai-service | empty | Shared secret. Set it everywhere except quick local tests |
-| `CHUNK_SIZE` / `CHUNK_OVERLAP` | ai-service | `40` / `8` | Lines per search chunk. Changing these (or `EMBEDDING_MODEL`) makes the next embed of each project a full rebuild |
+| `CHUNK_SIZE` / `CHUNK_OVERLAP` | ai-service | `40` / `8` | Lines per search chunk. Changing these makes the next index of each project a full rebuild |
+| `MONGO_URI` | ai-service | empty | Where search indexes go. Set it (the server's database is fine) on hosts whose disk is wiped on restart; without it they're JSON files in `INDEX_STORAGE_DIR` |
 | `JWT_SECRET`, `MONGO_URI` | server | none | Required |
 | `CLIENT_URL` | server | `http://localhost:5173` | Comma-separate several origins. Cookie sessions and chat sockets only work from these |
 | `COOKIE_SECURE` | server | `true` when `NODE_ENV=production` | Send the session cookie over HTTPS only. Docker Compose sets `false`; set `true` behind HTTPS |
 | `COOKIE_SAMESITE` | server | `lax` | `lax` works when app and API share a site (e.g. one host, any ports); `none` (needs HTTPS) for different sites |
 | `GITHUB_TOKEN` | server | empty | Optional. Raises GitHub's limit for imports from 60 to 5000 requests/hour; no scopes needed |
-| `VITE_SERVER_URL` | client | `http://localhost:5000` | |
+| `CLIENT_DIR` | server | empty | Folder with the built client. When set, the server serves the app too (one address, as on Render) |
+| `VITE_SERVER_URL` | client | `http://localhost:5000` | `/` = the server the page came from |
 
 ## 📄 License
 
