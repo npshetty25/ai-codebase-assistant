@@ -128,14 +128,14 @@ export const aiAPI = {
     history: { role: 'user' | 'assistant'; content: string }[] = []
   ) =>
     api.post(`/ask/${projectId}/question`, { question, history }, { timeout: 300000 }),
-  /** Ask Claude and receive the answer as it's written. */
+  /** Ask the AI and receive the answer as it's written. */
   questionStream: (
     projectId: string,
     question: string,
     history: { role: 'user' | 'assistant'; content: string }[],
     onEvent: (event: AskStreamEvent) => void,
     signal?: AbortSignal,
-    /** agent: let Claude research with tools over several steps */
+    /** agent: let the AI research with tools over several steps */
     options: { agent?: boolean } = {}
   ) =>
     postStream<AskStreamEvent>(
@@ -144,7 +144,7 @@ export const aiAPI = {
       onEvent,
       signal
     ),
-  /** Claude writes (or rewrites) the project's architecture overview. Editors only. */
+  /** The AI writes (or rewrites) the project's architecture overview. Editors only. */
   overviewStream: (projectId: string, onEvent: (event: OverviewStreamEvent) => void, signal?: AbortSignal) =>
     postStream<OverviewStreamEvent>(`/ask/${projectId}/overview/stream`, {}, onEvent, signal),
   cppAnalyze: (projectId: string) =>

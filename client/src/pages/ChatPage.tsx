@@ -231,7 +231,7 @@ export default function ChatPage() {
             <h3 className="text-lg font-semibold text-gray-400 mb-1">No messages yet</h3>
             <p className="text-sm text-gray-600 max-w-sm">
               Discuss this codebase with your team. With "Ask AI" on (or by starting a message with
-              <code className="mx-1 text-gray-400">@ai</code>), Claude answers in the chat for everyone.
+              <code className="mx-1 text-gray-400">@ai</code>), the AI answers in the chat for everyone.
             </p>
           </div>
         ) : (
@@ -361,7 +361,7 @@ export default function ChatPage() {
           </div>
         )}
         <form onSubmit={handleSend} className={`flex items-center gap-3 max-w-4xl mx-auto ${removed ? 'hidden' : ''}`}>
-          <label className="flex items-center gap-2 text-xs text-gray-400 select-none cursor-pointer shrink-0" title="Send your message to Claude too">
+          <label className="flex items-center gap-2 text-xs text-gray-400 select-none cursor-pointer shrink-0" title="Send your message to the AI too">
             <input type="checkbox" checked={askAI} onChange={(e) => setAskAI(e.target.checked)} className="accent-emerald-500" />
             Ask AI
           </label>
@@ -372,7 +372,7 @@ export default function ChatPage() {
               setInput(e.target.value);
               handleTyping();
             }}
-            placeholder={askAI ? 'Ask Claude about the codebase…' : 'Message your team…'}
+            placeholder={askAI ? 'Ask the AI about the codebase…' : 'Message your team…'}
             className="input-field flex-1"
             disabled={!connected}
           />

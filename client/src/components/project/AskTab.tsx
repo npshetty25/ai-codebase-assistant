@@ -9,9 +9,9 @@ interface Turn {
   role: 'user' | 'assistant';
   content: string;
   sources?: AskSource[];
-  /** Deep mode: the tool calls Claude made while researching */
+  /** Deep mode: the tool calls the AI made while researching */
   steps?: ResearchStep[];
-  /** True while Claude is still writing this answer. */
+  /** True while the AI is still writing this answer. */
   streaming?: boolean;
 }
 
@@ -44,8 +44,8 @@ export default function AskTab({ projectId, embedded, files, onEmbedNeeded, onOp
   const [input, setInput] = useState('');
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState('');
-  // Deep research (agent mode) is the default; the choice is remembered
-  const [deep, setDeep] = useState(() => localStorage.getItem(DEEP_KEY) !== 'off');
+  // Quick by default: a deep answer makes several AI requests, which free plans limit
+  const [deep, setDeep] = useState(() => localStorage.getItem(DEEP_KEY) === 'on');
   const toggleDeep = () =>
     setDeep((d) => {
       localStorage.setItem(DEEP_KEY, d ? 'off' : 'on');
@@ -157,7 +157,7 @@ export default function AskTab({ projectId, embedded, files, onEmbedNeeded, onOp
         <div className="text-5xl mb-4 opacity-40">🧠</div>
         <h2 className="text-xl font-semibold text-gray-300 mb-2">Index this project first</h2>
         <p className="text-gray-500 mb-6 max-w-md mx-auto">
-          Claude answers using the most relevant parts of your code. Generate embeddings once so
+          The AI answers using the most relevant parts of your code. Generate embeddings once so
           it can find them.
         </p>
         {onEmbedNeeded ? (
@@ -176,7 +176,7 @@ export default function AskTab({ projectId, embedded, files, onEmbedNeeded, onOp
         {turns.length === 0 && (
           <div className="text-center pt-8">
             <div className="text-4xl mb-3 opacity-40">💬</div>
-            <h2 className="text-lg font-semibold text-gray-300 mb-1">Ask Claude about this codebase</h2>
+            <h2 className="text-lg font-semibold text-gray-300 mb-1">Ask AI about this codebase</h2>
             <p className="text-sm text-gray-500 mb-6">Answers cite the files and lines they're based on. Click a citation to see the code beside the answer.</p>
             <div className="flex flex-wrap justify-center gap-2 max-w-2xl mx-auto">
               {SUGGESTIONS.map((s) => (
@@ -248,7 +248,7 @@ export default function AskTab({ projectId, embedded, files, onEmbedNeeded, onOp
           aria-pressed={deep}
           title={
             deep
-              ? 'Deep research: Claude searches and reads the code over several steps before answering (slower, more thorough). Click for quick answers.'
+              ? 'Deep research: the AI searches and reads the code over several steps before answering (slower, more thorough). Click for quick answers.'
               : 'Quick answer: one search, then the answer. Click for deep research.'
           }
           className={`shrink-0 self-stretch flex flex-col items-center justify-center px-3 rounded-lg border text-xs transition-colors disabled:opacity-50 ${

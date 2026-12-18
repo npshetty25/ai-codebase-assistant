@@ -2,7 +2,7 @@ export interface ResearchStep {
   id: string;
   tool: string;
   label: string;
-  /** What Claude wrote before this step, if anything */
+  /** What the AI wrote before this step, if anything */
   note?: string;
   /** Result summary, once the tool has run */
   summary?: string;
@@ -17,7 +17,7 @@ const ICONS: Record<string, string> = {
 };
 
 /**
- * What Claude looked at while researching an answer (deep mode). Open while
+ * What the AI looked at while researching an answer (deep mode). Open while
  * it works; folded into one line once the answer is done.
  */
 export default function ResearchSteps({ steps, active }: { steps: ResearchStep[]; active: boolean }) {

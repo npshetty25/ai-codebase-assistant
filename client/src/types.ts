@@ -118,7 +118,7 @@ export interface Project {
     filesChangedAt?: string;
   };
   analysis?: Analysis;
-  /** Architecture overview written by Claude */
+  /** Architecture overview written by the AI */
   overview?: ProjectOverview;
   uploadedZip?: string;
   /** Set for projects imported from GitHub */

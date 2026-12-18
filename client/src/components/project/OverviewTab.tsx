@@ -23,7 +23,7 @@ const ago = (iso: string) => {
 };
 
 /**
- * Claude's architecture overview of the project: what it is, its parts (with
+ * The AI's architecture overview of the project: what it is, its parts (with
  * a diagram), how it works and where to start reading. Generated once by an
  * editor and saved, so everyone else sees it straight away.
  */
@@ -74,7 +74,7 @@ export default function OverviewTab({ project, canGenerate, onGenerated, onOpen 
         <div className="text-5xl mb-4 opacity-40">🗺️</div>
         <h2 className="text-xl font-semibold text-gray-300 mb-2">No overview yet</h2>
         <p className="text-gray-500 mb-6 max-w-lg mx-auto">
-          Claude reads the README, manifests, entry points and file tree, then writes a guide to
+          The AI reads the README, manifests, entry points and file tree, then writes a guide to
           the project: what it is, its main parts with a diagram, how they work together and
           where to start reading.
         </p>
@@ -94,11 +94,11 @@ export default function OverviewTab({ project, canGenerate, onGenerated, onOpen 
         <header className="flex flex-wrap items-center justify-between gap-3 px-6 py-3 border-b border-gray-800 text-xs text-gray-500">
           <span>
             {generating ? (
-              <span className="text-emerald-400">Claude is reading the project and writing…</span>
+              <span className="text-emerald-400">The AI is reading the project and writing…</span>
             ) : (
               overview && (
                 <>
-                  Written by Claude {ago(overview.generatedAt)}
+                  Written by AI {ago(overview.generatedAt)}
                   {isOverviewOutdated(project) && (
                     <span className="ml-2 text-amber-400" title="Files changed after this was written">◐ files changed since</span>
                   )}
