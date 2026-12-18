@@ -1,7 +1,11 @@
 import { spawn } from "child_process";
 import fs from "fs";
+import os from "os";
 import path from "path";
+import { Types } from "mongoose";
 import { env } from "../config";
+import { ProjectFile } from "../models";
+import { safeJoin } from "./zipService";
 
 export interface CppAnalysisResult {
   issues: Array<{
@@ -58,6 +62,27 @@ export class CppAnalyzerService {
    * Run the C++ analyzer CLI on a project directory.
    * File paths in the result are relative to dirPath.
    */
+  /**
+   * Analyze a project from its stored files: they are written to a temporary
+   * folder that is removed afterwards. Nothing has to stay on disk between
+   * requests, so hosts that wipe their disk on restart work too.
+   */
+  async analyzeProject(projectId: Types.ObjectId | string): Promise<CppAnalysisResult> {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aica-analyze-"));
+    try {
+      const files = ProjectFile.find({ project: projectId }).select("path content").lean().cursor();
+      for await (const f of files) {
+        const fullPath = safeJoin(dir, f.path);
+        if (!fullPath) continue;
+        fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+        fs.writeFileSync(fullPath, f.content ?? "", "utf8");
+      }
+      return await this.analyzeDirectory(dir);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
   async analyzeDirectory(dirPath: string): Promise<CppAnalysisResult> {
     const executable = resolveExecutable();
     if (!executable) {

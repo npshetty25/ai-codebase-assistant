@@ -36,7 +36,8 @@ export interface ZipImportOptions {
 /**
  * Extract a zip archive (uploaded or downloaded) into a new project.
  * Applies zipService's safety checks and limits. On any failure everything
- * created so far is removed. The zip itself is always deleted afterwards.
+ * created so far is removed. Files are stored in MongoDB only: the zip and
+ * the temporary extraction folder are always deleted afterwards.
  */
 export async function importZipAsProject(opts: ZipImportOptions) {
   const projectDir = path.join(opts.uploadDir, `project-${Date.now()}-${crypto.randomUUID()}`);
@@ -61,7 +62,6 @@ export async function importZipAsProject(opts: ZipImportOptions) {
       description: opts.description || "",
       language,
       owner: opts.ownerId,
-      storagePath: projectDir,
       uploadedZip: opts.uploadedZip,
       repoUrl: opts.repoUrl,
       repoRef: opts.repoRef,
@@ -77,7 +77,6 @@ export async function importZipAsProject(opts: ZipImportOptions) {
 
     return { project, files };
   } catch (error) {
-    cleanupExtraction(projectDir);
     if (projectId) {
       await Promise.all([
         ProjectFile.deleteMany({ project: projectId }),
@@ -86,7 +85,7 @@ export async function importZipAsProject(opts: ZipImportOptions) {
     }
     throw error;
   } finally {
-    // Extracted files are kept on disk for the C++ analyzer; the zip isn't needed
+    cleanupExtraction(projectDir);
     fs.rmSync(opts.zipPath, { force: true });
   }
 }

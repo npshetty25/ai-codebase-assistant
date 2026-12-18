@@ -98,7 +98,9 @@ const projectSchema = new Schema<IProject>(
     storagePath: {
       type: String,
       trim: true,
-      select: false, // server-internal disk path, never sent to clients
+      // Only on projects stored by older versions, which kept an extracted copy
+      // on disk. Removed on the next sync or delete. Never sent to clients.
+      select: false,
     },
     uploadedZip: {
       type: String,

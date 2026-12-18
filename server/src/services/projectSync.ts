@@ -82,8 +82,9 @@ export interface SyncOptions {
  * files are written. The project's search index is not touched: it shows as
  * outdated until the next embed, which re-embeds just the changed files.
  *
- * `project` must have been loaded with its storagePath. The zip is always
- * deleted afterwards.
+ * `project` should be loaded with its storagePath, so a copy on disk left by
+ * older versions can be removed. The zip and the temporary extraction
+ * folder are always deleted afterwards.
  */
 export async function syncProjectFromZip(project: IProject, opts: SyncOptions): Promise<SyncSummary> {
   const id = String(project._id);
@@ -94,7 +95,6 @@ export async function syncProjectFromZip(project: IProject, opts: SyncOptions): 
   syncing.add(id);
 
   const newDir = path.join(opts.uploadDir, `project-${Date.now()}-${crypto.randomUUID()}`);
-  let keepNewDir = false;
   try {
     let files: ExtractedFile[];
     try {
@@ -132,27 +132,26 @@ export async function syncProjectFromZip(project: IProject, opts: SyncOptions): 
       }
     }
 
-    // The extracted copy on disk (for the C++ analyzer) is swapped for the new one
+    // Older versions kept an extracted copy on disk: it's no longer used
     const oldDir = project.storagePath;
     await Project.updateOne(
       { _id: project._id },
       {
         $set: {
-          storagePath: newDir,
           "metadata.totalFiles": files.length,
           "metadata.totalLines": files.reduce((sum, f) => sum + f.content.split("\n").length, 0),
           ...opts.set,
         },
+        $unset: { storagePath: "" },
       }
     );
-    keepNewDir = true;
     if (oldDir && path.resolve(oldDir).startsWith(path.resolve(opts.uploadDir) + path.sep)) {
       cleanupExtraction(oldDir);
     }
 
     return summarizeDiff(diff);
   } finally {
-    if (!keepNewDir) cleanupExtraction(newDir);
+    cleanupExtraction(newDir);
     fs.rmSync(opts.zipPath, { force: true });
     syncing.delete(id);
   }

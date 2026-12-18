@@ -224,18 +224,10 @@ export const generateOverview = asyncHandler(
 // ─── C++ Static Analysis ─────────────────────────────────────
 export const runCppAnalysis = asyncHandler(
   async (req: Request, res: Response): Promise<void> => {
-    const project = await getAccessibleProject(req.params.projectId, req.user!._id, {
-      withStoragePath: true,
-    });
-
-    if (!project.storagePath) {
-      throw ApiError.badRequest(
-        "This project was not uploaded as a zip, so there are no files on disk to analyze."
-      );
-    }
+    const project = await getAccessibleProject(req.params.projectId, req.user!._id);
 
     try {
-      const analysis = await cppAnalyzerService.analyzeDirectory(project.storagePath);
+      const analysis = await cppAnalyzerService.analyzeProject(project._id as Types.ObjectId);
       res.status(200).json({
         success: true,
         message: "Static analysis completed.",
