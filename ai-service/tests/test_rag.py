@@ -1,11 +1,10 @@
 import asyncio
-from types import SimpleNamespace
 
-import anthropic
-import httpx
 import pytest
 
-from app.services import rag
+from app.core import settings
+from app.services import llm, rag
+from tests.fake_llm import MODEL, connection_error, install, rate_limit, reply, too_large
 
 RESULTS = [
     {
@@ -34,91 +33,73 @@ def test_build_messages_drops_leading_assistant_and_adds_sources():
     assert last.endswith("Question: How does login work?")
 
 
-class FakeStream:
-    """Stands in for the SDK's message stream: yields `chunks` as text,
-    then optionally raises `error`, then returns `message`."""
-
-    def __init__(self, message, chunks, error=None):
-        self.message = message
-        self.chunks = chunks
-        self.error = error
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-    @property
-    def text_stream(self):
-        async def gen():
-            for c in self.chunks:
-                yield c
-            if self.error:
-                raise self.error
-
-        return gen()
-
-    async def get_final_message(self):
-        return self.message
+def test_history_keeps_the_newest_turns_within_budget(monkeypatch):
+    monkeypatch.setattr(settings, "LLM_CONTEXT_CHARS", 5000)  # history budget 1000
+    history = [
+        {"role": "user", "content": "old " * 400},
+        {"role": "assistant", "content": "older answer " * 50},
+        {"role": "user", "content": "recent question"},
+        {"role": "assistant", "content": "recent answer"},
+    ]
+    msgs = rag.history_messages(history)
+    assert msgs[-1]["content"] == "recent answer"
+    assert sum(len(m["content"]) for m in msgs) <= 1000
+    assert msgs[0]["role"] == "user" and msgs[0]["content"].endswith("(shortened)")
+    assert len(msgs) == 4
 
 
-def text_message(text, stop_reason="end_turn"):
-    return SimpleNamespace(
-        stop_reason=stop_reason,
-        model="claude-opus-5-5",
-        content=[
-            SimpleNamespace(type="thinking", thinking=""),
-            SimpleNamespace(type="text", text=text),
-        ],
-    )
+def test_context_stops_at_budget(monkeypatch):
+    monkeypatch.setattr(settings, "LLM_CONTEXT_CHARS", 1000)  # context budget 4000 (minimum)
+    big = [dict(RESULTS[0], content="x" * 1500, path=f"f{i}.ts") for i in range(5)]
+    text = rag.build_context(big)
+    assert text.count("<source ") == 2
+    # One oversized source is still sent rather than nothing
+    assert rag.build_context([dict(RESULTS[0], content="y" * 9000)]).count("<source ") == 1
 
 
 @pytest.fixture
-def patched(monkeypatch):
+def search(monkeypatch):
     monkeypatch.setattr(rag, "search_embeddings", lambda *a, **k: RESULTS)
-
-    def install(message, chunks=None, error=None):
-        captured = {}
-
-        def stream(**kwargs):
-            captured.update(kwargs)
-            text = "".join(b.text for b in message.content if b.type == "text")
-            return FakeStream(message, [text] if chunks is None else chunks, error)
-
-        client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(stream=stream)))
-        monkeypatch.setattr(rag, "_get_client", lambda: client)
-        return captured
-
-    return install
 
 
 async def collect(messages, sources):
     return [e async for e in rag.stream_answer(messages, sources)]
 
 
-def test_ask_question_returns_answer_and_sources(patched):
-    captured = patched(text_message("Login is in `src/auth.ts:1-1`."))
+def test_ask_question_returns_answer_and_sources(search, monkeypatch):
+    fake = install(monkeypatch, reply("Login is in `src/auth.ts:1-1`."))
 
     result = asyncio.run(rag.ask_question("p1", "Demo", "How does login work?", [], 8))
 
     assert result.answer == "Login is in `src/auth.ts:1-1`."
-    assert result.sources == [
-        {"path": "src/auth.ts", "start_line": 1, "end_line": 1, "score": 0.91}
-    ]
-    assert captured["model"] == rag.settings.CLAUDE_MODEL
-    assert captured["fallbacks"] == "default"
-    assert captured["system"] == rag.SYSTEM_PROMPT
+    assert result.model == MODEL
+    assert result.sources == [{"path": "src/auth.ts", "start_line": 1, "end_line": 1, "score": 0.91}]
+    sent = fake.calls[0]
+    assert sent["model"] == settings.LLM_MODEL and sent["stream"] is True
+    assert sent["messages"][0] == {"role": "system", "content": rag.SYSTEM_PROMPT}
+    assert sent["messages"][-1]["content"].endswith("Question: How does login work?")
+    assert sent["max_completion_tokens"] == settings.LLM_MAX_TOKENS
+    assert "tools" not in sent
 
 
-def test_ask_question_handles_refusal(patched):
-    patched(SimpleNamespace(stop_reason="refusal", model="claude-opus-5-5", content=[]))
+def test_reasoning_effort_is_sent_only_when_set(search, monkeypatch):
+    fake = install(monkeypatch, reply("a"), reply("b"))
+    monkeypatch.setattr(settings, "LLM_REASONING_EFFORT", "low")
+    asyncio.run(rag.ask_question("p1", "Demo", "q", [], 8))
+    monkeypatch.setattr(settings, "LLM_REASONING_EFFORT", "")
+    asyncio.run(rag.ask_question("p1", "Demo", "q", [], 8))
+    assert fake.calls[0]["reasoning_effort"] == "low"
+    assert "reasoning_effort" not in fake.calls[1]
+
+
+def test_content_filter_is_a_refusal(search, monkeypatch):
+    install(monkeypatch, reply("partial", finish="content_filter"))
     result = asyncio.run(rag.ask_question("p1", "Demo", "q", [], 8))
     assert "can't help" in result.answer
 
 
-def test_stream_answer_yields_sources_deltas_then_done(patched):
-    patched(text_message("Hello world"), chunks=["Hello", "", " world"])
+def test_stream_answer_yields_sources_deltas_then_done(search, monkeypatch):
+    install(monkeypatch, reply(pieces=["Hello", "", " world"]))
     messages, sources = asyncio.run(rag.prepare_question("p1", "Demo", "q", [], 8))
 
     events = asyncio.run(collect(messages, sources))
@@ -126,54 +107,65 @@ def test_stream_answer_yields_sources_deltas_then_done(patched):
     assert [e["type"] for e in events] == ["sources", "delta", "delta", "done"]
     assert events[0]["sources"][0]["path"] == "src/auth.ts"
     assert "".join(e["text"] for e in events if e["type"] == "delta") == "Hello world"
-    assert events[-1]["answer"] == "Hello world"
-    assert events[-1]["stop_reason"] == "end_turn"
+    assert events[-1] == {"type": "done", "answer": "Hello world", "model": MODEL, "stop_reason": "end_turn"}
 
 
-def test_stream_answer_refusal_replaces_partial_text(patched):
-    message = text_message("partial", stop_reason="refusal")
-    patched(message, chunks=["partial"])
+def test_stream_answer_marks_truncated_answers(monkeypatch):
+    install(monkeypatch, reply("long answer", finish="length"))
     events = asyncio.run(collect([], []))
-    assert events[-1]["type"] == "done"
-    assert events[-1]["answer"] == "I can't help with that request."
+    assert events[-1]["stop_reason"] == "max_tokens"
+    assert events[-1]["answer"].startswith("long answer") and "length limit" in events[-1]["answer"]
 
 
-def test_stream_answer_marks_truncated_answers(patched):
-    patched(text_message("long answer", stop_reason="max_tokens"))
-    events = asyncio.run(collect([], []))
-    assert events[-1]["answer"].startswith("long answer")
-    assert "length limit" in events[-1]["answer"]
+async def _run_until_error(gen):
+    seen = []
+    with pytest.raises(llm.AskError) as info:
+        async for event in gen:
+            seen.append(event["type"])
+    return seen, info.value
 
 
-def test_stream_answer_maps_midstream_errors(patched):
-    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
-    error = anthropic.APIConnectionError(request=request)
-    patched(text_message("x"), chunks=["Hel"], error=error)
-
-    async def run():
-        seen = []
-        with pytest.raises(rag.AskError) as info:
-            async for event in rag.stream_answer([], []):
-                seen.append(event["type"])
-        return seen, info.value
-
-    seen, err = asyncio.run(run())
+def test_stream_answer_maps_midstream_errors(monkeypatch):
+    install(monkeypatch, reply(pieces=["Hel"], finish="none", error=connection_error()))
+    seen, err = asyncio.run(_run_until_error(rag.stream_answer([], [])))
     assert seen == ["sources", "delta"]
     assert err.status_code == 502
 
 
-def test_stream_answer_treats_missing_stop_reason_as_cut_off(patched):
-    # The stream ended (connection closed) before Claude finished
-    patched(text_message("Login is han", stop_reason=None), chunks=["Login ", "is han"])
+def test_broken_connection_mid_stream_is_reported(monkeypatch):
+    from tests.fake_llm import httpx
 
-    async def run():
-        seen = []
-        with pytest.raises(rag.AskError) as info:
-            async for event in rag.stream_answer([], []):
-                seen.append(event["type"])
-        return seen, info.value
+    install(monkeypatch, reply(pieces=["Hel"], finish="none", error=httpx.RemoteProtocolError("peer closed")))
+    seen, err = asyncio.run(_run_until_error(rag.stream_answer([], [])))
+    assert seen == ["sources", "delta"]
+    assert err.status_code == 502 and "closed before" in err.message
 
-    seen, err = asyncio.run(run())
+
+def test_stream_answer_treats_missing_finish_reason_as_cut_off(monkeypatch):
+    install(monkeypatch, reply(pieces=["Login ", "is han"], finish="none"))
+    seen, err = asyncio.run(_run_until_error(rag.stream_answer([], [])))
     assert seen == ["sources", "delta", "delta"]
-    assert err.status_code == 502
-    assert "closed before" in err.message
+    assert err.status_code == 502 and "closed before" in err.message
+
+
+@pytest.mark.parametrize(
+    "error,status,words",
+    [
+        (rate_limit(), 429, "per-minute"),
+        (rate_limit("Rate limit reached for model on tokens per day (TPD): Limit 200000"), 429, "Today's free AI quota"),
+        (too_large(), 413, "too large"),
+        (connection_error(), 502, "Could not reach"),
+    ],
+)
+def test_provider_errors_become_friendly_messages(monkeypatch, error, status, words):
+    install(monkeypatch, error)
+    seen, err = asyncio.run(_run_until_error(rag.stream_answer([], [])))
+    assert seen == ["sources"]
+    assert err.status_code == status and words in err.message
+
+
+def test_missing_api_key_is_explained(monkeypatch):
+    monkeypatch.setattr(settings, "LLM_API_KEY", "")
+    monkeypatch.setattr(llm, "_client", None)
+    seen, err = asyncio.run(_run_until_error(rag.stream_answer([], [])))
+    assert err.status_code == 500 and "GROQ_API_KEY" in err.message

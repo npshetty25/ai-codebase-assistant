@@ -1,5 +1,5 @@
 """
-/overview/stream: Claude writes an architecture overview of a project
+/overview/stream: the language model writes an architecture overview of a project
 (Markdown with a Mermaid diagram), streamed as newline-delimited JSON.
 """
 import json

@@ -11,7 +11,8 @@ from .embedder import (
     search_embeddings,
     update_index,
 )
-from .rag import ask_question, prepare_question, stream_answer, AskError
+from .llm import AskError
+from .rag import ask_question, prepare_question, stream_answer
 from .overview import stream_overview
 from .agent import open_project, stream_agent_answer
 

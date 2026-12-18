@@ -1,7 +1,6 @@
 import asyncio
 import copy
 import json
-from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,7 +8,8 @@ from fastapi.testclient import TestClient
 from app.core import settings
 from app.main import app
 from app.services import agent
-from app.services.rag import AskError
+from app.services.llm import AskError
+from tests.fake_llm import MODEL, call, install, rate_limit, reply, tool_use_failed
 
 DOCS = {
     "src/auth.ts": {"language": "typescript", "lines": [
@@ -127,207 +127,187 @@ def test_step_labels():
     assert agent.step_label("read_file", {"path": "a.ts"}) == "Read a.ts"
 
 
-def test_tool_definitions_are_streamable_and_closed():
+def test_tool_definitions_are_closed_functions():
     for tool in agent.TOOLS:
-        assert tool["eager_input_streaming"] is True
-        assert tool["input_schema"]["additionalProperties"] is False
-        assert tool["name"] in agent.INPUTS
+        assert tool["type"] == "function"
+        fn = tool["function"]
+        assert fn["parameters"]["additionalProperties"] is False
+        assert fn["name"] in agent.INPUTS
+
+
+def test_limits_follow_the_context_budget(monkeypatch):
+    monkeypatch.setattr(settings, "LLM_CONTEXT_CHARS", 40000)
+    assert agent.result_limit() == 10000 and agent.total_limit() == 40000
+    monkeypatch.setattr(settings, "LLM_CONTEXT_CHARS", 100)
+    assert agent.result_limit() == 2000 and agent.total_limit() == 6000
 
 
 # ─── The research loop ───────────────────────────────────────
-def tool_use(id, name, input):
-    return SimpleNamespace(type="tool_use", id=id, name=name, input=input)
-
-
-def text(t):
-    return SimpleNamespace(type="text", text=t)
-
-
-def message(content, stop_reason):
-    return SimpleNamespace(stop_reason=stop_reason, model="claude-opus-5-5", content=content)
-
-
-class Turn:
-    """One scripted Claude turn: streamed text chunks, then a final message
-    (or an exception raised while streaming)."""
-
-    def __init__(self, msg=None, chunks=None, raise_error=None):
-        self.msg = msg
-        self.chunks = chunks if chunks is not None else (
-            ["".join(b.text for b in msg.content if b.type == "text")] if msg else []
-        )
-        self.raise_error = raise_error
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-    @property
-    def text_stream(self):
-        async def gen():
-            for c in self.chunks:
-                yield c
-            if self.raise_error:
-                raise self.raise_error
-        return gen()
-
-    async def get_final_message(self):
-        return self.msg
-
-
-@pytest.fixture
-def claude(monkeypatch):
-    def install(turns):
-        calls = []
-        queue = list(turns)
-
-        def stream(**kwargs):
-            calls.append({**kwargs, "messages": list(kwargs["messages"])})
-            return queue.pop(0)
-
-        client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(stream=stream)))
-        monkeypatch.setattr(agent, "_get_client", lambda: client)
-        return calls
-
-    return install
-
-
 def run(view, question="How does login work?", history=None):
     async def go():
         return [e async for e in agent.stream_agent_answer(view, "Demo", question, history or [])]
     return asyncio.run(go())
 
 
-def test_researches_with_tools_then_answers(view, claude):
-    turn1 = message([text("Let me look."), tool_use("t1", "read_file", {"path": "src/auth.ts"})], "tool_use")
-    turn2 = message([text("Login calls `verify` (`src/auth.ts:2-3`).")], "end_turn")
-    calls = claude([Turn(turn1), Turn(turn2, chunks=["Login calls ", "`verify` (`src/auth.ts:2-3`)."])])
+def test_researches_with_tools_then_answers(view, monkeypatch):
+    fake = install(
+        monkeypatch,
+        reply("Let me look.", calls=[call("t1", "read_file", '{"path": "src/auth.ts"}')]),
+        reply(pieces=["Login calls ", "`verify` (`src/auth.ts:2-3`)."]),
+    )
 
     events = run(view)
     types = [e["type"] for e in events]
 
     assert types == ["delta", "step", "step_done", "delta", "delta", "sources", "done"]
-    step = events[1]
-    assert step == {"type": "step", "id": "t1", "tool": "read_file", "label": "Read src/auth.ts", "note": "Let me look."}
+    assert events[1] == {"type": "step", "id": "t1", "tool": "read_file", "label": "Read src/auth.ts", "note": "Let me look."}
     assert events[2] == {"type": "step_done", "id": "t1", "summary": "lines 1–4 of 4", "is_error": False}
     assert events[-2]["sources"] == [{"path": "src/auth.ts", "start_line": 1, "end_line": 4, "score": 0.0}]
-    assert events[-1]["answer"] == "Login calls `verify` (`src/auth.ts:2-3`)."
+    assert events[-1] == {"type": "done", "answer": "Login calls `verify` (`src/auth.ts:2-3`).", "model": MODEL, "stop_reason": "end_turn"}
 
-    first, second = calls
-    assert first["system"] == agent.AGENT_PROMPT and first["tools"] == agent.TOOLS
-    assert first["tool_choice"] == {"type": "auto"}
-    assert first["fallbacks"] == "default" and first["cache_control"] == {"type": "ephemeral"}
+    first, second = fake.calls
+    assert first["messages"][0] == {"role": "system", "content": agent.AGENT_PROMPT}
+    assert first["tools"] == agent.TOOLS and first["tool_choice"] == "auto"
     assert first["messages"][-1]["content"].endswith("Question: How does login work?")
-    # The assistant turn goes back unchanged, followed by the matching result
-    assert second["messages"][1] == {"role": "assistant", "content": turn1.content}
-    result = second["messages"][2]["content"][0]
-    assert result["type"] == "tool_result" and result["tool_use_id"] == "t1"
-    assert "export function login" in result["content"] and "is_error" not in result
+    # The assistant turn goes back with its tool call, followed by the result
+    assert second["messages"][2] == {
+        "role": "assistant",
+        "content": "Let me look.",
+        "tool_calls": [{"id": "t1", "type": "function", "function": {"name": "read_file", "arguments": '{"path": "src/auth.ts"}'}}],
+    }
+    result = second["messages"][3]
+    assert result["role"] == "tool" and result["tool_call_id"] == "t1"
+    assert "export function login" in result["content"]
 
 
-def test_runs_parallel_calls_and_reports_errors(view, claude):
-    turn1 = message([
-        tool_use("a", "find_text", {"text": "verify"}),
-        tool_use("b", "read_file", {"path": "missing.ts"}),
-    ], "tool_use")
-    calls = claude([Turn(turn1), Turn(message([text("Done.")], "end_turn"))])
-
+def test_runs_several_calls_and_reports_errors(view, monkeypatch):
+    fake = install(
+        monkeypatch,
+        reply(calls=[call("a", "find_text", '{"text": "verify"}'), call("b", "read_file", '{"path": "missing.ts"}')]),
+        reply("Done."),
+    )
     events = run(view)
     steps = [e for e in events if e["type"] == "step"]
     done = [e for e in events if e["type"] == "step_done"]
     assert [s["id"] for s in steps] == ["a", "b"] and steps[1]["note"] == ""
     assert [d["is_error"] for d in done] == [False, True]
-    results = calls[1]["messages"][-1]["content"]
-    assert [r["tool_use_id"] for r in results] == ["a", "b"]
-    assert results[1]["is_error"] is True
+    results = [m for m in fake.calls[1]["messages"] if m["role"] == "tool"]
+    assert [r["tool_call_id"] for r in results] == ["a", "b"]
+    assert results[1]["content"].startswith("Error: No file at missing.ts")
+    # A text-less tool turn goes back with null content
+    assert fake.calls[1]["messages"][2]["content"] is None
 
 
-def test_invalid_tool_input_goes_back_as_an_error(view, claude):
-    turn1 = message([tool_use("x", "read_file", {"start_line": 2})], "tool_use")
-    calls = claude([Turn(turn1), Turn(message([text("ok")], "end_turn"))])
+def test_invalid_tool_input_goes_back_as_an_error(view, monkeypatch):
+    fake = install(monkeypatch, reply(calls=[call("x", "read_file", '{"start_line": 2}')]), reply("ok"))
     events = run(view)
     assert events[-1]["type"] == "done"
-    result = calls[1]["messages"][-1]["content"][0]
-    assert result["is_error"] is True and "INVALID_INPUT" in result["content"]
+    result = fake.calls[1]["messages"][-1]
+    assert result["content"].startswith("Error: ") and "INVALID_INPUT" in result["content"]
 
 
-def test_step_limit_forces_an_answer(view, claude, monkeypatch):
+def test_unparseable_arguments_go_back_as_an_error(view, monkeypatch):
+    fake = install(monkeypatch, reply(calls=[call("x", "read_file", '{"path": "src/au')]), reply("ok"))
+    events = run(view)
+    assert [e["type"] for e in events][:2] == ["step", "step_done"]
+    assert events[1]["is_error"] is True and events[1]["summary"] == "invalid input"
+    history = fake.calls[1]["messages"]
+    assert history[2]["tool_calls"][0]["function"]["arguments"] == "{}"
+    assert "INVALID_JSON" in history[3]["content"]
+
+
+def test_step_limit_forces_an_answer(view, monkeypatch):
     monkeypatch.setattr(agent, "MAX_TOOL_ROUNDS", 1)
-    turn1 = message([tool_use("t1", "list_files", {})], "tool_use")
-    calls = claude([Turn(turn1), Turn(message([text("Answer.")], "end_turn"))])
+    fake = install(monkeypatch, reply(calls=[call("t1", "list_files", "{}")]), reply("Answer."))
 
     events = run(view)
 
     assert events[-1]["answer"] == "Answer."
-    assert calls[1]["tool_choice"] == {"type": "none"}
-    last_user = calls[1]["messages"][-1]["content"]
-    assert last_user[-1] == {"type": "text", "text": agent.STEP_LIMIT_NOTE}
+    assert fake.calls[1]["tool_choice"] == "none"
+    assert fake.calls[1]["messages"][-1] == {"role": "user", "content": agent.STEP_LIMIT_NOTE}
 
 
-def test_large_tool_output_also_ends_research(view, claude, monkeypatch):
-    monkeypatch.setattr(agent, "MAX_TOTAL_TOOL_CHARS", 10)
-    turn1 = message([tool_use("t1", "list_files", {})], "tool_use")
-    calls = claude([Turn(turn1), Turn(message([text("Answer.")], "end_turn"))])
+def test_tool_calls_on_the_last_round_are_ignored(view, monkeypatch):
+    monkeypatch.setattr(agent, "MAX_TOOL_ROUNDS", 1)
+    ran = []
+    install(monkeypatch, reply(calls=[call("t1", "list_files", "{}")]), reply(calls=[call("t2", "list_files", "{}")]))
+    real_run = agent.ProjectView.run
+    monkeypatch.setattr(agent.ProjectView, "run", lambda self, n, i: ran.append(n) or real_run(self, n, i))
+    events = run(view)
+    assert ran == ["list_files"]
+    assert events[-1]["answer"] == agent.OUT_OF_STEPS and events[-1]["stop_reason"] == "end_turn"
+
+
+def test_large_tool_output_also_ends_research(view, monkeypatch):
+    monkeypatch.setattr(agent, "total_limit", lambda: 10)
+    fake = install(monkeypatch, reply(calls=[call("t1", "list_files", "{}")]), reply("Answer."))
     run(view)
-    assert calls[1]["tool_choice"] == {"type": "none"}
+    assert fake.calls[1]["tool_choice"] == "none"
 
 
-def test_refusal_never_runs_tools(view, claude, monkeypatch):
+def test_refusal_never_runs_tools(view, monkeypatch):
     ran = []
     monkeypatch.setattr(agent.ProjectView, "run", lambda self, n, i: ran.append(n))
-    refusal = message([tool_use("t1", "read_file", {"path": "src/a"})], "refusal")
-    claude([Turn(refusal, chunks=[])])
+    install(monkeypatch, reply(calls=[call("t1", "read_file", '{"path": "src/a"}')], finish="content_filter"))
     events = run(view)
     assert events[-1]["answer"] == "I can't help with that request."
     assert ran == []
 
 
-def test_cut_off_tool_call_is_an_error(view, claude):
-    claude([Turn(message([tool_use("t1", "read_file", {"path": "src/a"})], "max_tokens"), chunks=[])])
+def test_cut_off_tool_call_is_an_error(view, monkeypatch):
+    install(monkeypatch, reply(calls=[call("t1", "read_file", '{"path": "src/a"}')], finish="length"))
     with pytest.raises(AskError) as info:
         run(view)
     assert info.value.status_code == 502
 
 
-def test_unparseable_tool_json_retries_the_turn(view, claude):
-    final = message([text("Fine.")], "end_turn")
-    calls = claude([Turn(chunks=["Checking"], raise_error=ValueError("bad json")), Turn(final)])
+def test_unreadable_tool_call_retries_the_turn(view, monkeypatch):
+    fake = install(monkeypatch, reply(pieces=["Checking"], finish="none", error=tool_use_failed()), reply("Fine."))
     events = run(view)
     assert [e["type"] for e in events] == ["delta", "reset", "delta", "sources", "done"]
-    assert len(calls) == 2
+    assert len(fake.calls) == 2
 
 
-def test_unparseable_tool_json_gives_up_after_retries(view, claude):
-    claude([Turn(chunks=[], raise_error=ValueError("bad"))] * (agent.MAX_JSON_RETRIES + 1))
-    with pytest.raises(AskError):
+def test_unreadable_tool_call_gives_up_after_retries(view, monkeypatch):
+    install(monkeypatch, *[tool_use_failed() for _ in range(agent.MAX_TOOL_RETRIES + 1)])
+    with pytest.raises(AskError) as info:
         run(view)
+    assert "valid research step" in info.value.message
 
 
-def test_missing_stop_reason_is_an_error(view, claude):
-    claude([Turn(message([text("part")], None))])
+def test_rate_limits_are_reported(view, monkeypatch):
+    install(monkeypatch, rate_limit())
+    with pytest.raises(AskError) as info:
+        run(view)
+    assert info.value.status_code == 429
+
+
+def test_missing_finish_reason_is_an_error(view, monkeypatch):
+    install(monkeypatch, reply("part", finish="none"))
     with pytest.raises(AskError) as info:
         run(view)
     assert "closed before" in info.value.message
 
 
-def test_history_comes_first(view, claude):
-    calls = claude([Turn(message([text("ok")], "end_turn"))])
+def test_history_comes_first(view, monkeypatch):
+    fake = install(monkeypatch, reply("ok"))
     run(view, history=[{"role": "assistant", "content": "hi"}, {"role": "user", "content": "earlier"}, {"role": "assistant", "content": "answer"}])
-    roles = [m["role"] for m in calls[0]["messages"]]
-    assert roles == ["user", "assistant", "user"]
+    roles = [m["role"] for m in fake.calls[0]["messages"]]
+    assert roles == ["system", "user", "assistant", "user"]
 
 
-def test_sources_are_deduplicated_and_capped(view, claude, monkeypatch):
+def test_sources_are_deduplicated_and_capped(view, monkeypatch):
     monkeypatch.setattr(agent, "MAX_SOURCES", 2)
-    turn1 = message([
-        tool_use("a", "read_file", {"path": "src/auth.ts"}),
-        tool_use("b", "read_file", {"path": "src/auth.ts"}),
-        tool_use("c", "search_code", {"query": "login"}),
-        tool_use("d", "read_file", {"path": "README.md"}),
-    ], "tool_use")
-    claude([Turn(turn1), Turn(message([text("ok")], "end_turn"))])
+    install(
+        monkeypatch,
+        reply(calls=[
+            call("a", "read_file", '{"path": "src/auth.ts"}'),
+            call("b", "read_file", '{"path": "src/auth.ts"}'),
+            call("c", "search_code", '{"query": "login"}'),
+            call("d", "read_file", '{"path": "README.md"}'),
+        ]),
+        reply("ok"),
+    )
     sources = next(e for e in run(view) if e["type"] == "sources")["sources"]
     assert len(sources) == 2
     assert sources[0]["path"] == "src/auth.ts" and sources[1]["start_line"] == 2
@@ -345,10 +325,9 @@ def test_agent_stream_without_index_is_404(monkeypatch):
     assert r.status_code == 404
 
 
-def test_agent_stream_endpoint_sends_steps(monkeypatch, view, claude):
+def test_agent_stream_endpoint_sends_steps(monkeypatch, view):
     monkeypatch.setattr(settings, "INTERNAL_TOKEN", "")
-    turn1 = message([tool_use("t1", "find_text", {"text": "login"})], "tool_use")
-    claude([Turn(turn1), Turn(message([text("It's in `src/auth.ts:2-4`.")], "end_turn"))])
+    install(monkeypatch, reply(calls=[call("t1", "find_text", '{"text": "login"}')]), reply("It's in `src/auth.ts:2-4`."))
 
     r = TestClient(app).post("/ask/stream", json={"projectId": "p1", "question": "where is login?", "agent": True})
 

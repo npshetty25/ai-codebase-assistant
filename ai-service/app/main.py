@@ -28,7 +28,9 @@ async def lifespan(_app: FastAPI):
     logger.info("🤖 AI Codebase Assistant — AI Engine")
     logger.info(f"📡 Running on {settings.HOST}:{settings.PORT}")
     logger.info(f"🧠 Embedding model: {settings.EMBEDDING_MODEL}")
-    logger.info(f"💬 Claude model: {settings.CLAUDE_MODEL} (effort {settings.CLAUDE_EFFORT})")
+    logger.info(f"💬 Language model: {settings.LLM_MODEL} at {settings.LLM_BASE_URL}")
+    if not settings.LLM_API_KEY:
+        logger.warning("GROQ_API_KEY (or LLM_API_KEY) is not set: questions and overviews will fail.")
     logger.info(f"📂 FAISS storage: {settings.FAISS_STORAGE_DIR}")
     if not settings.INTERNAL_TOKEN:
         logger.warning("AI_SERVICE_TOKEN is not set: this service accepts unauthenticated requests.")
@@ -51,7 +53,7 @@ app = FastAPI(
     title="AI Codebase Assistant — AI Engine",
     description=(
         "Analyzes codebases, generates embeddings, performs semantic search "
-        "over source code, and answers questions about it with Claude."
+        "over source code, and answers questions about it with a language model."
     ),
     version="1.1.0",
     docs_url="/docs",
@@ -85,7 +87,7 @@ async def health():
         "service": "AI Codebase Assistant — AI Engine",
         "version": "1.1.0",
         "embedding_model": settings.EMBEDDING_MODEL,
-        "claude_model": settings.CLAUDE_MODEL,
+        "llm_model": settings.LLM_MODEL,
     }
 
 

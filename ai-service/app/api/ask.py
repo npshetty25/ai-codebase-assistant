@@ -1,6 +1,6 @@
 """
 /ask endpoints.
-Answer a question about a project's code with Claude, using the project's
+Answer a question about a project's code with the language model, using the project's
 embedded chunks as context. /ask returns the whole answer; /ask/stream sends
 it piece by piece as it is written.
 """
@@ -29,7 +29,7 @@ async def ask(request: AskRequest):
     - **projectId**: Project to search (must have been embedded with /embed)
     - **question**: The question
     - **history**: Earlier turns of the conversation, oldest first
-    - **topK**: How many code chunks to give Claude (1-20, default 8)
+    - **topK**: How many code chunks to give the model (1-20, default 8)
     """
     try:
         result = await ask_question(
@@ -69,7 +69,7 @@ async def ask_stream(request: AskRequest):
       (`answer` is final: on a refusal it replaces the streamed text)
     - `{"type": "error", "status": 502, "message": "..."}` if it fails midway
 
-    With `agent: true`, Claude researches with tools over several steps first:
+    With `agent: true`, the model researches with tools over several steps first:
     events are `step` / `step_done` for each tool call, `delta`, `reset` (drop
     text since the last step), then `sources` and `done` (see
     services/agent.py). `topK` is not used.

@@ -36,11 +36,21 @@ class Settings:
     CHUNK_SIZE: int = int(os.getenv("CHUNK_SIZE", "40"))
     CHUNK_OVERLAP: int = int(os.getenv("CHUNK_OVERLAP", "8"))
 
-    # Claude (question answering). The API key is read by the Anthropic SDK
-    # from ANTHROPIC_API_KEY.
-    CLAUDE_MODEL: str = os.getenv("CLAUDE_MODEL", "claude-opus-5-5")
-    CLAUDE_EFFORT: str = os.getenv("CLAUDE_EFFORT", "medium")
-    CLAUDE_MAX_TOKENS: int = int(os.getenv("CLAUDE_MAX_TOKENS", "16000"))
+    # Language model (question answering, overviews, deep research). Any
+    # OpenAI-compatible chat completions API works; the default is Groq's free
+    # tier. Get a free key at https://console.groq.com/keys.
+    LLM_BASE_URL: str = os.getenv("LLM_BASE_URL", "https://api.groq.com/openai/v1")
+    LLM_API_KEY: str = os.getenv("LLM_API_KEY") or os.getenv("GROQ_API_KEY", "")
+    LLM_MODEL: str = os.getenv("LLM_MODEL", "openai/gpt-oss-120b")
+    # Longest reply, reasoning included
+    LLM_MAX_TOKENS: int = int(os.getenv("LLM_MAX_TOKENS", "4096"))
+    # low / medium / high for reasoning models such as gpt-oss; empty = don't send
+    LLM_REASONING_EFFORT: str = os.getenv("LLM_REASONING_EFFORT", "low")
+    # Roughly how much text (characters) one request may send. Sized for
+    # Groq's free tier (about 8,000 tokens per minute); raise it on a paid plan.
+    LLM_CONTEXT_CHARS: int = int(os.getenv("LLM_CONTEXT_CHARS", "20000"))
+    # On a rate limit, wait and retry when the provider asks for at most this many seconds
+    LLM_MAX_RATE_WAIT: float = float(os.getenv("LLM_MAX_RATE_WAIT", "20"))
 
     def __init__(self):
         # Ensure storage directories exist

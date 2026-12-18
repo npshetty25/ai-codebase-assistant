@@ -1,15 +1,18 @@
 """
-Architecture overview of a whole project, written by Claude.
+Architecture overview of a whole project, written by the language model.
 
 The caller sends the project's file tree and its most telling files
-(README, manifests, entry points, configuration). Claude writes a Markdown
-overview with one Mermaid diagram of how the parts fit together.
+(README, manifests, entry points, configuration). The model writes a Markdown
+overview with one Mermaid diagram of how the parts fit together. What it
+sends is capped by LLM_CONTEXT_CHARS (small by default, for free plans), so
+the best files come first.
 """
 from typing import AsyncIterator
 
-from .rag import stream_claude
+from app.core import settings
+from .llm import stream_chat
 
-# Kept constant so it can be cached; per-project data goes in the message.
+# Kept constant so providers can cache it; per-project data goes in the message.
 OVERVIEW_PROMPT = """You are a senior software engineer writing the architecture overview a new teammate reads on their first day.
 
 You get a project's file tree inside <file_tree> and its most telling files (README, manifests, entry points, configuration) inside <file> tags.
@@ -49,7 +52,16 @@ Rules:
 
 MAX_TREE_ENTRIES = 1500
 MAX_FILE_CHARS = 12_000
-MAX_TOTAL_CHARS = 200_000
+
+
+def tree_budget() -> int:
+    """Characters of file tree one overview may send."""
+    return max(1500, settings.LLM_CONTEXT_CHARS // 5)
+
+
+def files_budget() -> int:
+    """Characters of file contents one overview may send."""
+    return max(3000, settings.LLM_CONTEXT_CHARS * 3 // 5)
 
 
 def build_overview_message(
@@ -59,19 +71,30 @@ def build_overview_message(
     files: list[dict],
 ) -> str:
     """The user message: the file tree, then the selected files, within size limits."""
-    shown = tree[:MAX_TREE_ENTRIES]
+    shown: list[str] = []
+    used = 0
+    for path in tree[:MAX_TREE_ENTRIES]:
+        if used + len(path) + 1 > tree_budget():
+            break
+        used += len(path) + 1
+        shown.append(path)
     tree_text = "\n".join(shown)
     if len(tree) > len(shown):
         tree_text += f"\n… and {len(tree) - len(shown)} more files"
 
+    # Files arrive best first: give each a fair share, then stop at the budget
+    budget = files_budget()
+    per_file = min(MAX_FILE_CHARS, max(1500, budget // 4))
     parts = []
     used = 0
     for f in files:
         content = f["content"]
-        if len(content) > MAX_FILE_CHARS:
-            content = content[:MAX_FILE_CHARS] + "\n… (truncated)"
-        if used + len(content) > MAX_TOTAL_CHARS:
-            break
+        if len(content) > per_file:
+            content = content[:per_file] + "\n… (truncated)"
+        if used + len(content) > budget:
+            if used:
+                break
+            content = content[:budget] + "\n… (truncated)"
         used += len(content)
         parts.append(f'<file path="{f["path"]}">\n{content}\n</file>')
 
@@ -92,7 +115,7 @@ async def stream_overview(
     tree: list[str],
     files: list[dict],
 ) -> AsyncIterator[dict]:
-    """Stream the overview as delta events, then a done event (see stream_claude)."""
+    """Stream the overview as delta events, then a done event (see llm.stream_chat)."""
     message = build_overview_message(project_name, language, tree, files)
-    async for event in stream_claude(OVERVIEW_PROMPT, [{"role": "user", "content": message}]):
+    async for event in stream_chat(OVERVIEW_PROMPT, [{"role": "user", "content": message}]):
         yield event
