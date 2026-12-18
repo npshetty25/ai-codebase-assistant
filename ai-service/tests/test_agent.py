@@ -29,7 +29,7 @@ def view(monkeypatch):
     monkeypatch.setattr(agent, "project_documents", lambda pid: copy.deepcopy(DOCS))
     monkeypatch.setattr(
         agent,
-        "search_embeddings",
+        "find_code",
         lambda pid, q, k: [
             {"path": "src/auth.ts", "content": "\n".join(DOCS["src/auth.ts"]["lines"][1:3]),
              "start_line": 2, "end_line": 3, "score": 0.9, "language": "typescript", "chunk_index": 0}

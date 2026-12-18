@@ -1,11 +1,11 @@
 """
 /query endpoint.
-Performs semantic search over embedded codebase using FAISS.
+Keyword search (BM25) over a project's indexed code.
 """
 import logging
 from fastapi import APIRouter, HTTPException
 from app.models import QueryRequest, QueryResponse, QueryResult
-from app.services import search_embeddings
+from app.services import search_code
 
 logger = logging.getLogger(__name__)
 
@@ -15,14 +15,14 @@ router = APIRouter()
 @router.post("/query", response_model=QueryResponse)
 def query(request: QueryRequest):
     """
-    Semantic search over a project's embedded codebase.
+    Search a project's indexed code.
 
     - **projectId**: The project to search in
-    - **query**: Natural language query
+    - **query**: A question or code terms
     - **topK**: Number of results to return (1-20, default 5)
     """
     try:
-        results = search_embeddings(
+        results = search_code(
             project_id=request.project_id,
             query=request.query,
             top_k=request.top_k,
@@ -51,5 +51,5 @@ def query(request: QueryRequest):
         logger.error(f"Query failed: {e}", exc_info=True)
         raise HTTPException(
             status_code=500,
-            detail=f"Semantic search failed: {str(e)}",
+            detail=f"Search failed: {str(e)}",
         )

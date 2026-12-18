@@ -1,7 +1,7 @@
 """
 /ask endpoints.
 Answer a question about a project's code with the language model, using the project's
-embedded chunks as context. /ask returns the whole answer; /ask/stream sends
+indexed chunks as context. /ask returns the whole answer; /ask/stream sends
 it piece by piece as it is written.
 """
 import json
@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-NO_INDEX = "This project has no embeddings yet. Generate embeddings first."
+NO_INDEX = "This project isn't indexed for AI yet. Index it first."
 
 
 @router.post("/ask", response_model=AskResponse)
@@ -26,7 +26,7 @@ async def ask(request: AskRequest):
     """
     Ask a natural-language question about a codebase.
 
-    - **projectId**: Project to search (must have been embedded with /embed)
+    - **projectId**: Project to search (must have been indexed with /embed)
     - **question**: The question
     - **history**: Earlier turns of the conversation, oldest first
     - **topK**: How many code chunks to give the model (1-20, default 8)

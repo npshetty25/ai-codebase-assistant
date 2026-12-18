@@ -59,7 +59,7 @@ def test_context_stops_at_budget(monkeypatch):
 
 @pytest.fixture
 def search(monkeypatch):
-    monkeypatch.setattr(rag, "search_embeddings", lambda *a, **k: RESULTS)
+    monkeypatch.setattr(rag, "search_code", lambda *a, **k: RESULTS)
 
 
 async def collect(messages, sources):

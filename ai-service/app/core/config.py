@@ -23,16 +23,13 @@ class Settings:
         if o.strip()
     ]
 
-    # Embedding model
-    EMBEDDING_MODEL: str = os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
+    # Where search indexes are kept. With MONGO_URI set they go into MongoDB
+    # (needed on hosts whose disk is wiped on restart, like free Render);
+    # otherwise into one JSON file per project in INDEX_STORAGE_DIR.
+    MONGO_URI: str = os.getenv("MONGO_URI", "")
+    INDEX_STORAGE_DIR: Path = Path(os.getenv("INDEX_STORAGE_DIR", "./storage/indexes"))
 
-    # FAISS storage
-    FAISS_STORAGE_DIR: Path = Path(
-        os.getenv("FAISS_STORAGE_DIR", "./storage/faiss_indexes")
-    )
-
-    # Chunking, measured in LINES of code. Small chunks keep search precise:
-    # the default embedding model only reads ~256 tokens per chunk.
+    # Chunking, measured in LINES of code. Small chunks keep search results precise.
     CHUNK_SIZE: int = int(os.getenv("CHUNK_SIZE", "40"))
     CHUNK_OVERLAP: int = int(os.getenv("CHUNK_OVERLAP", "8"))
 
@@ -49,12 +46,6 @@ class Settings:
     # Roughly how much text (characters) one request may send. Sized for
     # Groq's free tier (about 8,000 tokens per minute); raise it on a paid plan.
     LLM_CONTEXT_CHARS: int = int(os.getenv("LLM_CONTEXT_CHARS", "20000"))
-    # On a rate limit, wait and retry when the provider asks for at most this many seconds
-    LLM_MAX_RATE_WAIT: float = float(os.getenv("LLM_MAX_RATE_WAIT", "20"))
-
-    def __init__(self):
-        # Ensure storage directories exist
-        self.FAISS_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
 
 
 settings = Settings()

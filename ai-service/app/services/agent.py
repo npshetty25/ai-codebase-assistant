@@ -1,11 +1,11 @@
 """
 Agent-style answers ("deep" mode): instead of one retrieval pass, the model
-researches the codebase with read-only tools (semantic search, exact text
+researches the codebase with read-only tools (keyword search, exact text
 search, file listing, file reading) over several steps, then answers with
 citations. Each tool call is reported to the caller as a step.
 
 The tools only see the project's own index: files as they were when it
-was last embedded. How much the tools may return is capped by
+was last indexed. How much the tools may return is capped by
 LLM_CONTEXT_CHARS, because every step resends the conversation so far.
 """
 import asyncio
@@ -18,7 +18,7 @@ from typing import AsyncIterator, Callable
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.core import settings
-from .embedder import project_documents, search_embeddings
+from .search_index import project_documents, search_code as find_code
 from .llm import AskError, ToolCallFailed, Turn, final_answer, stream_turn
 from .rag import history_messages
 
@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 AGENT_PROMPT = """You are an expert software engineer answering a developer's question about their own codebase. You can't see the code until you look, so use the tools to research before answering.
 
 How to research:
-- Use search_code for concepts and behavior ("where are passwords checked"), find_text for exact names (functions, classes, routes, config keys, error messages), list_files to see how the project is organized, and read_file to read the code itself.
+- Use search_code for concepts and behavior, with the words the code likely contains ("password hash compare" rather than "where are passwords checked"), find_text for exact names (functions, classes, routes, config keys, error messages), list_files to see how the project is organized, and read_file to read the code itself.
 - Read the code you rely on before you cite it. When the question needs it, follow the flow across files (for example route, then controller, then service).
 - Be efficient: a few targeted steps beat many broad ones. Simple questions may need only one or two. Read line ranges rather than whole long files.
 - Stop researching as soon as you can answer well.
@@ -66,11 +66,12 @@ def _function(name: str, description: str, properties: dict, required: list[str]
 TOOLS = [
     _function(
         "search_code",
-        "Semantic search over the project's code: returns the most relevant snippets with their paths "
+        "Keyword search over the project's code: returns the best-matching snippets with their paths "
         "and line numbers. Call this first when the question is about a concept or behavior and you "
-        "don't know which files are involved.",
+        "don't know which files are involved. It matches words, not meaning, so include the words the "
+        "code likely uses (\"login password hash\", \"upload zip extract\").",
         {
-            "query": {"type": "string", "description": "What to look for, in natural language or code terms."},
+            "query": {"type": "string", "description": "Keywords to look for: likely names, terms or messages in the code."},
             "top_k": {"type": "integer", "minimum": 1, "maximum": 10, "description": "How many snippets (default 5)."},
         },
         ["query"],
@@ -203,7 +204,7 @@ class ProjectView:
         return sorted(p for p in self.docs if p.startswith(prefix))
 
     def search_code(self, args: SearchCodeInput) -> ToolOutcome:
-        results = search_embeddings(self.project_id, args.query, args.top_k)
+        results = find_code(self.project_id, args.query, args.top_k)
         if not results:
             return ToolOutcome("No matching code found.", "no matches")
         parts, locations = [], []
@@ -317,7 +318,7 @@ def _merge_sources(sources: list[dict], new: list[dict]) -> None:
 
 
 async def open_project(project_id: str) -> ProjectView:
-    """Load the project's index for the tools. Raises FileNotFoundError if never embedded."""
+    """Load the project's index for the tools. Raises FileNotFoundError if never indexed."""
     view = ProjectView(project_id)
     await asyncio.to_thread(view.load)
     return view

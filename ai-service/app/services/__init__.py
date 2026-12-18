@@ -1,14 +1,13 @@
 # Services module
 from .analyzer import analyze_codebase
 from .chunker import chunk_code, CodeChunk
-from .embedder import (
+from .search_index import (
     IndexOutOfDate,
     content_hash,
-    delete_embeddings,
-    generate_embeddings,
+    delete_index,
     plan_update,
     rebuild_index,
-    search_embeddings,
+    search_code,
     update_index,
 )
 from .llm import AskError
@@ -22,11 +21,10 @@ __all__ = [
     "CodeChunk",
     "IndexOutOfDate",
     "content_hash",
-    "delete_embeddings",
-    "generate_embeddings",
+    "delete_index",
     "plan_update",
     "rebuild_index",
-    "search_embeddings",
+    "search_code",
     "update_index",
     "ask_question",
     "prepare_question",

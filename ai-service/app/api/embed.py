@@ -1,10 +1,10 @@
 """
-/embed endpoints.
-Break code into chunks, embed them and keep them in a per-project FAISS index.
+/embed endpoints (the name is historical: indexing is keyword search now).
+Break code into chunks and keep them in a per-project search index.
 
 - POST /embed          rebuild the whole index from all files
 - POST /embed/plan     compare file hashes with the index: what changed?
-- POST /embed/update   re-embed only added/changed files, drop deleted ones
+- POST /embed/update   re-index only added/changed files, drop deleted ones
 - DELETE /embed/{id}   delete the index
 """
 import logging
@@ -20,7 +20,7 @@ from app.models import (
 )
 from app.services import (
     IndexOutOfDate,
-    delete_embeddings,
+    delete_index,
     plan_update,
     rebuild_index,
     update_index,
@@ -41,7 +41,7 @@ def _response(project_id: str, result: dict) -> EmbedResponse:
         message = f"Index already up to date ({result['total_chunks']} chunks)."
     else:
         message = (
-            f"Re-embedded {result['files_indexed']} changed files and removed "
+            f"Re-indexed {result['files_indexed']} changed files and removed "
             f"{result['files_removed']} deleted files "
             f"({result['total_chunks']} chunks in the index)."
         )
@@ -100,10 +100,10 @@ def embed_plan(request: EmbedPlanRequest):
 @router.post("/embed/update", response_model=EmbedResponse)
 def embed_update(request: EmbedUpdateRequest):
     """
-    Re-embed only the given files and remove deleted ones.
+    Re-index only the given files and remove deleted ones.
 
     404 if the project has no index, 409 if the index must be rebuilt with
-    POST /embed (older format, or the embedding settings changed).
+    POST /embed (older format, or the chunk or search settings changed).
     """
     paths = [f.path for f in request.files]
     if len(set(paths)) != len(paths) or set(paths) & set(request.deleted):
@@ -122,9 +122,9 @@ def embed_update(request: EmbedUpdateRequest):
 
 @router.delete("/embed/{project_id}")
 async def delete_embed(project_id: str):
-    """Delete a project's vector index. Deleting a missing index is not an error."""
+    """Delete a project's search index. Deleting a missing index is not an error."""
     try:
-        removed = delete_embeddings(project_id)
+        removed = delete_index(project_id)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"projectId": project_id, "deleted": removed}

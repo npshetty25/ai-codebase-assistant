@@ -27,11 +27,10 @@ async def lifespan(_app: FastAPI):
     logger.info("=" * 50)
     logger.info("🤖 AI Codebase Assistant — AI Engine")
     logger.info(f"📡 Running on {settings.HOST}:{settings.PORT}")
-    logger.info(f"🧠 Embedding model: {settings.EMBEDDING_MODEL}")
     logger.info(f"💬 Language model: {settings.LLM_MODEL} at {settings.LLM_BASE_URL}")
     if not settings.LLM_API_KEY:
         logger.warning("GROQ_API_KEY (or LLM_API_KEY) is not set: questions and overviews will fail.")
-    logger.info(f"📂 FAISS storage: {settings.FAISS_STORAGE_DIR}")
+    logger.info(f"📂 Search indexes: {'MongoDB' if settings.MONGO_URI else settings.INDEX_STORAGE_DIR}")
     if not settings.INTERNAL_TOKEN:
         logger.warning("AI_SERVICE_TOKEN is not set: this service accepts unauthenticated requests.")
     logger.info("=" * 50)
@@ -86,7 +85,7 @@ async def health():
         "status": "healthy",
         "service": "AI Codebase Assistant — AI Engine",
         "version": "1.1.0",
-        "embedding_model": settings.EMBEDDING_MODEL,
+        "search": "keyword (BM25)",
         "llm_model": settings.LLM_MODEL,
     }
 

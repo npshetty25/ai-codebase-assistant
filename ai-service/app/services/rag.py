@@ -1,7 +1,7 @@
 """
 Question answering over a codebase (retrieval-augmented generation).
 
-1. Find the code chunks most relevant to the question (FAISS search).
+1. Find the code chunks most relevant to the question (keyword search).
 2. Send them, with the recent conversation, to the language model.
 3. Stream its answer (or return it whole) plus the code locations it was given.
 """
@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import AsyncIterator
 
 from app.core import settings
-from .embedder import search_embeddings
+from .search_index import search_code
 from .llm import AskError, stream_chat
 
 logger = logging.getLogger(__name__)
@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 # Kept constant so providers can cache it; per-request data goes in messages.
 SYSTEM_PROMPT = """You are an expert software engineer helping a developer understand their own codebase.
 
-Each question comes with excerpts from the project, retrieved by semantic search, inside <source> tags. Each source has a path and a line range.
+Each question comes with excerpts from the project, retrieved by keyword search, inside <source> tags. Each source has a path and a line range.
 
 How to answer:
 - Base your answer on the provided sources. When you rely on one, cite it inline as `path:start-end` (for example `src/auth/login.ts:12-40`).
@@ -122,10 +122,10 @@ async def prepare_question(
 ) -> tuple[list[dict], list[dict]]:
     """Retrieve the relevant code and build the messages.
 
-    Raises FileNotFoundError if the project was never embedded.
+    Raises FileNotFoundError if the project was never indexed.
     """
-    # CPU-bound (embedding the question), so keep it off the event loop.
-    results = await asyncio.to_thread(search_embeddings, project_id, question, top_k)
+    # Loading an index may read from the database: keep it off the event loop.
+    results = await asyncio.to_thread(search_code, project_id, question, top_k)
     messages = build_messages(project_name, question, history, results)
     sources = [
         {
