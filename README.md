@@ -1,28 +1,28 @@
 # 🤖 AI Codebase Assistant
 
-Upload a codebase as a `.zip`, browse it, search it in plain English, and ask Claude questions about it. Answers cite the files and lines they're based on. Teams can discuss a project in a shared chat, and Claude can answer there too.
+Upload a codebase as a `.zip`, browse it, search it in plain English, and ask an AI questions about it, using a free model on Groq. Answers cite the files and lines they're based on. Teams can discuss a project in a shared chat, and the AI can answer there too.
 
 ![React](https://img.shields.io/badge/React-61DAFB?style=flat&logo=react&logoColor=black)
 ![Node.js](https://img.shields.io/badge/Node.js-339933?style=flat&logo=nodedotjs&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat&logo=fastapi&logoColor=white)
 ![MongoDB](https://img.shields.io/badge/MongoDB-47A248?style=flat&logo=mongodb&logoColor=white)
 ![C++](https://img.shields.io/badge/C++20-00599C?style=flat&logo=cplusplus&logoColor=white)
-![Claude](https://img.shields.io/badge/Claude-D97757?style=flat&logo=anthropic&logoColor=white)
+![Groq](https://img.shields.io/badge/Groq-F55036?style=flat&logoColor=white)
 
 ## ✨ Features
 
 - **📦 Upload**: `.zip` up to 50 MB. Skips `node_modules`, build output and `.env` files, and refuses unsafe archive paths.
 - **🐙 GitHub import**: paste a public repo link (optionally a branch or tag). The repo's zip is downloaded (max 50 MB) and goes through the same checks as an upload.
 - **🔄 Keep it current**: editors can **Sync from GitHub** (same or another branch) or **Upload a new version** as a zip. Only added, changed and removed files are written, and the search index is updated for just those files.
-- **🗺️ Overview**: Claude reads the README, manifests, entry points and file tree and writes a guide to the project: what it is, its tech stack, an architecture diagram (Mermaid, drawn in the page), the key components, how the main flows work and where to start reading. Generated once by an editor and saved for the whole team; the project opens on it.
+- **🗺️ Overview**: the AI reads the README, manifests, entry points and file tree and writes a guide to the project: what it is, its tech stack, an architecture diagram (Mermaid, drawn in the page), the key components, how the main flows work and where to start reading. Generated once by an editor and saved for the whole team; the project opens on it.
 - **📁 Browse**: folder tree with filter, syntax-highlighted viewer with line numbers, deep links to `?file=…&lines=…`.
-- **🤖 Ask AI**: retrieval-augmented Q&A with Claude. Answers stream in as they're written and cite `path:start-end`. Clicking a citation (or a file path) opens the code in a panel **beside** the answer, with the cited lines highlighted, so you can check it without losing your place.
-- **🔬 Deep research** (Ask AI's default): instead of answering from one search, Claude researches the code first. It runs semantic searches, looks for exact names, lists folders and reads whole files, over up to 8 rounds, then answers. You watch each step and its result as it happens, and the steps fold into one line when the answer arrives. Switch to **⚡ Quick** for a faster answer from a single search.
+- **🤖 Ask AI**: retrieval-augmented Q&A with a free open model (`openai/gpt-oss-120b` on Groq by default). Answers stream in as they're written and cite `path:start-end`. Clicking a citation (or a file path) opens the code in a panel **beside** the answer, with the cited lines highlighted, so you can check it without losing your place.
+- **🔬 Deep research** (a toggle in Ask AI): instead of answering from one search, the AI researches the code first. It runs semantic searches, looks for exact names, lists folders and reads files, over up to 6 rounds, then answers. You watch each step and its result as it happens, and the steps fold into one line when the answer arrives. **⚡ Quick** (one search, then the answer) is the default, because a deep answer makes several requests and free plans limit them.
 - **⌨️ Command palette**: press **Ctrl/⌘ K** to jump to any project, tab or file by typing a few letters (fuzzy match), **?** for every shortcut, **Alt+1…7** to switch tabs.
 - **🔍 Semantic search**: natural-language search over code using sentence-transformers and FAISS. Re-indexing embeds only files that were added, changed or deleted (tracked by content hash), and the project shows "Index outdated" when files changed since.
 - **📊 Analysis**: language breakdown and size metrics, saved with the project.
 - **🧪 Code quality**: a native C++ analyzer flags unused variables, long functions and complex files.
-- **💬 Team chat**: real-time Socket.io rooms per project. Tick **Ask AI**, or start a message with `@ai`, and Claude's answer streams into the room for everyone.
+- **💬 Team chat**: real-time Socket.io rooms per project. Tick **Ask AI**, or start a message with `@ai`, and the AI's answer streams into the room for everyone.
 - **👥 Sharing**: invite people by email as **editor** or **viewer**. They accept from their dashboard and get the project, its search, Ask AI and chat. The owner can change roles, remove members, revoke invites or hand the project to a member, and members can leave. Invites expire after 14 days (inviting again renews them).
 - **🔐 Auth**: bcrypt passwords and a JWT kept in an httpOnly cookie (scripts can't read it), with CSRF and WebSocket-origin checks. Every project route and chat room checks the user's role, and login is rate-limited.
 
@@ -33,22 +33,24 @@ Upload a codebase as a `.zip`, browse it, search it in plain English, and ask Cl
 │ React client │ ───────────► │ Node/Express server │ ───────────────► │ Python FastAPI       │
 │ Vite  :5173  │              │ + Socket.io  :5000  │                  │ ai-service  :8000    │
 └──────────────┘              └─────────┬───────────┘                  │ sentence-transformers│
-                                        │ spawn                        │ FAISS · Claude API   │
+                                        │ spawn                        │ FAISS · Groq (LLM)   │
                                         ├──────────► cpp-analyzer      └──────────────────────┘
                                         ▼
                                      MongoDB  (users, projects, projectfiles, chatmessages)
 ```
 
-**How Ask AI works:** the question is embedded and the 8 most similar code chunks (40-line windows) are pulled from the project's FAISS index. Those chunks and the recent conversation go to Claude (`claude-opus-5-5` by default), which answers with citations.
+**How Ask AI works:** the question is embedded and the 8 most similar code chunks (40-line windows) are pulled from the project's FAISS index. Those chunks and the recent conversation go to the language model, which answers with citations.
 
-**How Deep research works:** Claude gets four read-only tools over the project's index: `search_code` (semantic search), `find_text` (exact text, case-insensitive), `list_files` and `read_file` (up to 400 numbered lines). The ai-service runs the tool loop itself, so the code never leaves your servers except as tool results sent to Claude. Each step is streamed to the browser. Limits: 8 tool rounds, 12,000 characters per result and 200,000 in total; after that Claude must answer with what it found. The tools read the index, so they see the files as of the last embed. Chat answers (`@ai`) use the quick mode.
+**The AI is free:** by default it is `openai/gpt-oss-120b` on [Groq](https://console.groq.com)'s free tier: sign up, create a key at https://console.groq.com/keys and set `GROQ_API_KEY`. No card is needed. The ai-service talks to it through the OpenAI-compatible chat completions API, so any provider that speaks it works by changing `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` (for example a local [Ollama](https://ollama.com): `http://localhost:11434/v1`, key `ollama`, a model like `qwen3:8b`). Free tiers have tight limits. For this model Groq's docs listed about 8,000 tokens a minute and 200,000 a day at the time of writing (check your account's limits page). So each request is capped by `LLM_CONTEXT_CHARS` (20,000 characters by default), the client waits and retries when Groq asks it to, and a used-up quota shows a clear message. Raise `LLM_CONTEXT_CHARS` on a paid plan or a local model.
 
-**How streaming works:** the ai-service streams Claude's text as newline-delimited JSON (`POST /ask/stream`). The Node server relays it to the Ask tab as Server-Sent Events and to the chat room as Socket.io events. Every stream starts with the sources, then sends text pieces, and ends with `done`, whose `answer` is final. On a refusal that answer replaces the partial text. If the browser goes away, the server cancels the request to Claude.
+**How Deep research works:** the model gets four read-only tools (function calling) over the project's index: `search_code` (semantic search), `find_text` (exact text, case-insensitive), `list_files` and `read_file` (up to 200 numbered lines). The ai-service runs the tool loop itself, so the code never leaves your servers except as tool results sent to the model. Each step is streamed to the browser. Limits: 6 tool rounds; each result is capped at a quarter of `LLM_CONTEXT_CHARS` and all results together at `LLM_CONTEXT_CHARS`; after that the model must answer with what it found. The tools read the index, so they see the files as of the last embed. Chat answers (`@ai`) use the quick mode.
+
+**How streaming works:** the ai-service streams the model's text as newline-delimited JSON (`POST /ask/stream`). The Node server relays it to the Ask tab as Server-Sent Events and to the chat room as Socket.io events. Every stream starts with the sources, then sends text pieces, and ends with `done`, whose `answer` is final. If the provider's content filter stops an answer, that answer replaces the partial text. If the browser goes away, the server cancels the request to the model.
 
 ## 🚀 Quick start with Docker
 
 ```bash
-cp .env.example .env    # fill in ANTHROPIC_API_KEY, JWT_SECRET, AI_SERVICE_TOKEN
+cp .env.example .env    # fill in GROQ_API_KEY (free), JWT_SECRET, AI_SERVICE_TOKEN
 docker compose up --build
 ```
 
@@ -64,7 +66,7 @@ cd ai-service
 python -m venv venv
 venv\Scripts\activate            # Windows  (source venv/bin/activate elsewhere)
 pip install -r requirements-dev.txt
-cp .env.example .env              # set ANTHROPIC_API_KEY and AI_SERVICE_TOKEN
+cp .env.example .env              # set GROQ_API_KEY (free) and AI_SERVICE_TOKEN
 python -m app.main
 ```
 
@@ -130,15 +132,15 @@ All routes are under `/api` and need a session except register, login and logout
 | `POST` | `/ask/:id/analyze` | Language and size summary (editor) |
 | `POST` | `/ask/:id/embed` | Build or update the search index (editor). Re-embeds only changed files; `{ "full": true }` rebuilds it |
 | `POST` | `/ask/:id/query` | Semantic search `{ query, topK }` |
-| `POST` | `/ask/:id/question` | Ask Claude `{ question, history? }`, whole answer at once |
+| `POST` | `/ask/:id/question` | Ask the AI `{ question, history? }`, whole answer at once |
 | `POST` | `/ask/:id/question/stream` | Same body, plus `agent: true` for Deep research; Server-Sent Events, see below |
-| `POST` | `/ask/:id/overview/stream` | Claude writes the architecture overview (editor; SSE like answers; saved on the project and returned by `GET /projects/:id`) |
+| `POST` | `/ask/:id/overview/stream` | The AI writes the architecture overview (editor; SSE like answers; saved on the project and returned by `GET /projects/:id`) |
 | `POST` | `/ask/:id/cpp-analyze` | Run the C++ analyzer |
 | `GET` / `POST` | `/chat/:id/history`, `/chat/:id/message` | Chat over REST |
 
 **Streamed answers** (`/ask/:id/question/stream`): each SSE message is `data: <JSON>`, one of
 `{type:"sources", sources}`, `{type:"delta", text}` (many), `{type:"done", answer, model, stop_reason}` or `{type:"error", status, message}`.
-With `agent: true` there are also `{type:"step", id, tool, label, note}` when Claude calls a tool (`note` is any text it wrote before the call; the client clears the answer text so far, since it was narration), `{type:"step_done", id, summary, is_error}` with the result, and `{type:"reset"}` (drop the text since the last step; a turn is being retried). `sources` (every place Claude searched or read) comes just before `done` instead of first.
+With `agent: true` there are also `{type:"step", id, tool, label, note}` when the model calls a tool (`note` is any text it wrote before the call; the client clears the answer text so far, since it was narration), `{type:"step_done", id, summary, is_error}` with the result, and `{type:"reset"}` (drop the text since the last step; a turn is being retried). `sources` (every place the model searched or read) comes just before `done` instead of first.
 Problems found before streaming starts (no access, not indexed, AI service down) come back as normal JSON errors.
 The overview stream sends the same events without `sources`; its `done` also carries `generatedAt`. Only a finished overview is saved (not a stopped or refused one).
 
@@ -158,9 +160,10 @@ Invites are addressed to an email; nothing is mailed. The invite appears on the 
 
 | Variable | Where | Default | Notes |
 |---|---|---|---|
-| `ANTHROPIC_API_KEY` | ai-service | none | Needed for Ask AI |
-| `CLAUDE_MODEL` | ai-service | `claude-opus-5-5` | |
-| `CLAUDE_EFFORT` | ai-service | `medium` | `low` … `max`: higher is more thorough but slower and costlier |
+| `GROQ_API_KEY` | ai-service | none | Needed for Ask AI, the overview and chat answers. Free at https://console.groq.com/keys |
+| `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | ai-service | Groq / `GROQ_API_KEY` / `openai/gpt-oss-120b` | Any OpenAI-compatible chat completions API. `LLM_API_KEY` overrides `GROQ_API_KEY` |
+| `LLM_CONTEXT_CHARS` | ai-service | `20000` | Rough characters per request (code excerpts, history, tool results, overview files). Sized for Groq's free tier; raise it on bigger plans |
+| `LLM_MAX_TOKENS` / `LLM_REASONING_EFFORT` | ai-service | `4096` / `low` | Reply cap (reasoning included) and effort for reasoning models; set effort empty for models without it |
 | `AI_SERVICE_TOKEN` | server + ai-service | empty | Shared secret. Set it everywhere except quick local tests |
 | `CHUNK_SIZE` / `CHUNK_OVERLAP` | ai-service | `40` / `8` | Lines per search chunk. Changing these (or `EMBEDDING_MODEL`) makes the next embed of each project a full rebuild |
 | `JWT_SECRET`, `MONGO_URI` | server | none | Required |
