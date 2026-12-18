@@ -2,7 +2,7 @@ import mongoose, { Document, Schema, Types } from "mongoose";
 
 /** Longest message a user can send. */
 export const MAX_USER_MESSAGE_CHARS = 20000;
-/** Longest stored AI answer (Claude can write up to CLAUDE_MAX_TOKENS tokens). */
+/** Longest stored AI answer (well above the AI service's LLM_MAX_TOKENS). */
 export const MAX_AI_MESSAGE_CHARS = 100000;
 
 // ─── Interface ───────────────────────────────────────────────

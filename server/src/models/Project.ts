@@ -36,7 +36,7 @@ export interface IProject extends Document {
     filesChangedAt?: Date;
   };
   analysis?: Record<string, unknown>;
-  /** Architecture overview written by Claude (Markdown with a Mermaid diagram) */
+  /** Architecture overview written by the AI (Markdown with a Mermaid diagram) */
   overview?: {
     content: string;
     model: string;

@@ -135,10 +135,10 @@ export const askQuery = asyncHandler(
   }
 );
 
-// ─── Ask Claude (RAG answer) ─────────────────────────────────
+// ─── Ask the AI (RAG answer) ─────────────────────────────────
 // Body: { question: string, history?: [{ role: "user"|"assistant", content }] }
 
-/** Keep the last 10 well-formed turns, with only the fields Claude needs. */
+/** Keep the last 10 well-formed turns, with only the fields the AI needs. */
 function parseHistory(raw: unknown): AskHistoryTurn[] {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -169,7 +169,7 @@ export const askQuestionStream = asyncHandler(
     const project = await getAccessibleProject(req.params.projectId, req.user!._id);
     const history = parseHistory(req.body.history);
 
-    // Stop asking Claude if the browser goes away
+    // Stop asking the AI if the browser goes away
     const abort = abortOnClose(res);
 
     const events = await streamProjectQuestion(
@@ -210,7 +210,7 @@ async function sendEvents(res: Response, events: AsyncIterable<unknown>, signal:
 }
 
 // ─── Architecture overview ───────────────────────────────────
-// Claude writes it from the file tree and key files; streamed as SSE like
+// The AI writes it from the file tree and key files; streamed as SSE like
 // the answers above, then saved on the project (returned by GET /projects/:id).
 export const generateOverview = asyncHandler(
   async (req: Request, res: Response): Promise<void> => {

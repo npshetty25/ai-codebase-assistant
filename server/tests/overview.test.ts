@@ -99,7 +99,7 @@ describe("streamProjectOverview", () => {
       .mockResolvedValue(
         events([
           { type: "delta", text: "## What" },
-          { type: "done", answer: "## What it is", model: "claude-opus-5-5", stop_reason: "end_turn" },
+          { type: "done", answer: "## What it is", model: "openai/gpt-oss-120b", stop_reason: "end_turn" },
         ])
       );
     const save = vi.spyOn(Project, "updateOne").mockResolvedValue({} as never);

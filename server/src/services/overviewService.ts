@@ -88,7 +88,7 @@ export type OverviewEvent =
   | { type: "done"; answer: string; model: string; stop_reason: string | null; generatedAt: string };
 
 /**
- * Have Claude write the project's architecture overview, streamed.
+ * Have the AI write the project's architecture overview, streamed.
  * When it finishes, the overview is saved on the project so everyone with
  * access sees it without generating it again.
  *

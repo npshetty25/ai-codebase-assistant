@@ -16,7 +16,7 @@ const router = Router();
 
 router.use(authenticate);
 
-// Claude calls cost money: 30 questions per IP per 5 minutes
+// AI calls use a limited (free) quota: 30 questions per IP per 5 minutes
 const askLimiter = rateLimit({
   windowMs: 5 * 60 * 1000,
   max: 30,
@@ -32,13 +32,13 @@ router.post("/:projectId/embed", askEmbed);
 /** POST /api/ask/:projectId/query        Semantic code search */
 router.post("/:projectId/query", askQuery);
 
-/** POST /api/ask/:projectId/question     Ask Claude about the code (RAG) */
+/** POST /api/ask/:projectId/question     Ask the AI about the code (RAG) */
 router.post("/:projectId/question", askLimiter, askQuestion);
 
 /** POST /api/ask/:projectId/question/stream  Same, streamed as Server-Sent Events */
 router.post("/:projectId/question/stream", askLimiter, askQuestionStream);
 
-/** POST /api/ask/:projectId/overview/stream  Claude writes an architecture overview (editors; SSE) */
+/** POST /api/ask/:projectId/overview/stream  The AI writes an architecture overview (editors; SSE) */
 router.post("/:projectId/overview/stream", askLimiter, generateOverview);
 
 /** POST /api/ask/:projectId/cpp-analyze  Run the native static analyzer */

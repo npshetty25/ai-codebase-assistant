@@ -13,7 +13,7 @@ interface SocketUser {
   email: string;
 }
 
-// Messages starting with this prefix are also sent to Claude
+// Messages starting with this prefix are also sent to the AI
 const AI_PREFIX = /^@ai\b\s*/i;
 
 // Active users per room: room -> userId -> { open sockets, display name }
@@ -77,7 +77,7 @@ const activeUsers = (room: string) =>
   Array.from(activeRooms.get(room)?.entries() ?? []).map(([id, u]) => ({ id, name: u.name }));
 
 /**
- * Last few user/AI messages of a room, as Claude conversation turns.
+ * Last few user/AI messages of a room, as AI conversation turns.
  */
 async function loadHistory(projectId: Types.ObjectId, excludeId: Types.ObjectId): Promise<AskHistoryTurn[]> {
   const recent = await ChatMessage.find({
@@ -267,7 +267,7 @@ export function registerChatHandlers(io: SocketIOServer): void {
 
         if (!AI_PREFIX.test(content)) return;
 
-        // ── Ask Claude and stream its answer to the room ──
+        // ── Ask the AI and stream its answer to the room ──
         // chat:ai-start  { projectId, streamId, sources }
         // chat:ai-delta  { projectId, streamId, text }      (batched)
         // chat:message   { ...saved AI message, streamId }  replaces the stream

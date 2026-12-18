@@ -109,7 +109,7 @@ export interface OverviewRequestBody {
   language: string;
   /** Every file path of the project */
   tree: string[];
-  /** The files Claude should read (README, manifests, entry points…) */
+  /** The files the AI should read (README, manifests, entry points…) */
   files: { path: string; content: string }[];
 }
 
@@ -119,7 +119,7 @@ export interface AskRequestBody {
   question: string;
   history?: AskHistoryTurn[];
   topK?: number;
-  /** Let Claude research with tools over several steps (streaming only) */
+  /** Let the AI research with tools over several steps (streaming only) */
   agent?: boolean;
 }
 
@@ -221,7 +221,7 @@ export class AIServiceClient {
   }
 
   /**
-   * Ask Claude a question about the project (retrieval-augmented).
+   * Ask the AI a question about the project (retrieval-augmented).
    */
   async ask(data: AskRequestBody): Promise<AskResponse> {
     const res = await this.http.post("/ask", data, { timeout: 300000 });
@@ -229,7 +229,7 @@ export class AIServiceClient {
   }
 
   /**
-   * Ask Claude and receive the answer as it is written.
+   * Ask the AI and receive the answer as it is written.
    *
    * Resolves once the AI service has accepted the request; errors before
    * that (no index, bad request, service down) are thrown like axios errors,
@@ -239,7 +239,7 @@ export class AIServiceClient {
     return this.postStream<AskStreamEvent>("/ask/stream", data, signal);
   }
 
-  /** Have Claude write an architecture overview, streamed like askStream. */
+  /** Have the AI write an architecture overview, streamed like askStream. */
   overviewStream(
     data: OverviewRequestBody,
     signal?: AbortSignal
@@ -250,7 +250,7 @@ export class AIServiceClient {
   private async postStream<T>(path: string, data: unknown, signal?: AbortSignal): Promise<AsyncGenerator<T>> {
     const res = await this.http.post(path, data, {
       responseType: "stream",
-      // Idle timeout: Claude may think for a while before the first token
+      // Idle timeout: the model may think (or wait out a rate limit) for a while before the first token
       timeout: 300000,
       signal,
       validateStatus: () => true,

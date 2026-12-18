@@ -46,7 +46,7 @@ function toApiError(error: unknown): ApiError {
 }
 
 /**
- * Ask Claude a question about a project's code and wait for the whole answer.
+ * Ask the AI a question about a project's code and wait for the whole answer.
  *
  * Throws ApiError with a user-facing message on any failure.
  */
@@ -70,7 +70,7 @@ export async function askProjectQuestion(
 }
 
 /**
- * Ask Claude a question and receive the answer as it is written.
+ * Ask the AI a question and receive the answer as it is written.
  * Shared by the streaming REST endpoint (SSE) and the chat socket.
  *
  * Throws ApiError if the question can't be asked at all (before anything is
