@@ -157,7 +157,7 @@ export default function AskTab({ projectId, embedded, files, onEmbedNeeded, onOp
         <div className="text-5xl mb-4 opacity-40">🧠</div>
         <h2 className="text-xl font-semibold text-gray-300 mb-2">Index this project first</h2>
         <p className="text-gray-500 mb-6 max-w-md mx-auto">
-          The AI answers using the most relevant parts of your code. Generate embeddings once so
+          The AI answers using the most relevant parts of your code. Index the project once so
           it can find them.
         </p>
         {onEmbedNeeded ? (

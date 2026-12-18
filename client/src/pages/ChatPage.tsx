@@ -70,7 +70,8 @@ export default function ChatPage() {
     if (!projectId || !user) return;
 
     // The auth cookie is sent with the handshake
-    const socket = io(SERVER_URL, { withCredentials: true });
+    // No URL: the page's own server
+    const socket = io(SERVER_URL || undefined, { withCredentials: true });
     socketRef.current = socket;
 
     const systemMessage = (content: string) =>

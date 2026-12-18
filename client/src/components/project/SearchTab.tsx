@@ -33,7 +33,7 @@ export default function SearchTab({ projectId, embeddedAt, embeddedChunks, outda
       onEmbedded(result.embeddedAt, result.totalChunks);
       setEmbedNote(result.message);
     } catch (err) {
-      setError(errorMessage(err, 'Embedding failed.'));
+      setError(errorMessage(err, 'Indexing failed.'));
     } finally {
       setEmbedding(false);
     }
@@ -65,10 +65,10 @@ export default function SearchTab({ projectId, embeddedAt, embeddedChunks, outda
             </h3>
             <p className="text-sm text-gray-400">
               {!embeddedAt
-                ? 'Generate embeddings to enable semantic search and Ask AI. Large projects can take a few minutes.'
+                ? 'Index the code to enable search and Ask AI. It takes a few seconds, a bit longer for large projects.'
                 : outdated
-                  ? 'Files changed since the last index, so search and Ask AI may miss the changes. Updating re-embeds only the changed files.'
-                  : `${embeddedChunks ?? '?'} code chunks indexed on ${new Date(embeddedAt).toLocaleString()}. Updating re-embeds only files that changed.`}
+                  ? 'Files changed since the last index, so search and Ask AI may miss the changes. Updating re-indexes only the changed files.'
+                  : `${embeddedChunks ?? '?'} code chunks indexed on ${new Date(embeddedAt).toLocaleString()}. Updating re-indexes only files that changed.`}
             </p>
             {embedNote && <p className="text-sm text-emerald-400 mt-2">{embedNote}</p>}
           </div>
@@ -84,13 +84,13 @@ export default function SearchTab({ projectId, embeddedAt, embeddedChunks, outda
                     <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                     Indexing…
                   </span>
-                ) : embeddedAt ? 'Update index' : '🧠 Generate Embeddings'}
+                ) : embeddedAt ? 'Update index' : '⚡ Index project'}
               </button>
               {embeddedAt && !embedding && (
                 <button
                   onClick={() => handleEmbed(true)}
                   className="text-xs text-gray-500 hover:text-gray-300 transition-colors"
-                  title="Re-embed every file, e.g. if search results look wrong"
+                  title="Re-index every file, e.g. if search results look wrong"
                 >
                   Rebuild from scratch
                 </button>
@@ -109,14 +109,14 @@ export default function SearchTab({ projectId, embeddedAt, embeddedChunks, outda
       </div>
 
       <form onSubmit={handleSearch} className="card">
-        <h3 className="text-lg font-semibold text-white mb-3">🔍 Semantic Code Search</h3>
+        <h3 className="text-lg font-semibold text-white mb-3">🔍 Code Search</h3>
         <div className="flex gap-3">
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             className="input-field flex-1"
-            placeholder="e.g. function that validates user passwords"
+            placeholder="e.g. validate password, upload zip, auth token"
             disabled={!embeddedAt}
           />
           <button type="submit" disabled={searching || !embeddedAt || !query.trim()} className="btn-primary whitespace-nowrap disabled:opacity-40">
