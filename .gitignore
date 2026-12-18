@@ -32,3 +32,6 @@ ai-service/storage/
 # ─── Logs ────────────────────────────────────────
 *.log
 npm-debug.log*
+
+# ─── Server backups (deploy/backup.sh) ─────────
+backups/
