@@ -56,6 +56,14 @@ docker compose up --build
 
 Open http://localhost:5173. The first "Generate Embeddings" downloads the embedding model (~90 MB).
 
+### Host it for free
+
+`docker-compose.prod.yml` adds [Caddy](https://caddyserver.com) in front of everything: one HTTPS domain, an automatic certificate, and only ports 80/443 open. [deploy/DEPLOY.md](deploy/DEPLOY.md) walks through running it on an Oracle Cloud **Always Free** Arm server (2 cores, 12 GB RAM, $0). No domain needed: `<your-ip>.sslip.io` works.
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+```
+
 ## 🛠 Local development
 
 Prerequisites: Node.js 20+, Python 3.10+, MongoDB, CMake and a C++20 compiler (only for the code-quality tab).

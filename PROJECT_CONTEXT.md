@@ -41,7 +41,7 @@ React client (Vite :5173) ──HTTP+WS──► Node/Express + Socket.io (:5000
 | `ai-service/` | Python 3.10+, FastAPI, pydantic v2, sentence-transformers (`all-MiniLM-L6-v2`), faiss-cpu, `openai` SDK (any OpenAI-compatible API; Groq by default), pytest | analysis, chunking, embeddings, search, LLM Q&A |
 | `cpp-analyzer/` | C++20, CMake | heuristic static analyzer CLI, JSON to stdout |
 
-Deployment: `docker-compose.yml` (mongo, ai-service, server with the C++ binary built in, client on nginx). The root `.env.example` lists the compose variables. CI is in `.github/workflows/ci.yml`.
+Deployment: `docker-compose.yml` (mongo, ai-service, server with the C++ binary built in, client on nginx). The root `.env.example` lists the compose variables. Production: `docker-compose.prod.yml` adds Caddy (`deploy/Caddyfile`) on 80/443 for one HTTPS `DOMAIN` (`/api` and `/socket.io` to the server, the rest to the client; server and client ports are unpublished, cookies secure); `deploy/backup.sh` dumps Mongo and uploads nightly; `deploy/DEPLOY.md` is the Oracle Cloud Always Free guide. CI is in `.github/workflows/ci.yml`.
 
 ---
 
@@ -143,6 +143,9 @@ Deployment: `docker-compose.yml` (mongo, ai-service, server with the C++ binary 
   - Free-tier limits belong to the whole Groq account, shared by every user of a deployment; there's no per-user budget beyond the ask rate limit. Groq's docs listed about 8,000 tokens a minute and 200,000 a day for `openai/gpt-oss-120b` (check the account's limits page), which is a few dozen quick answers or a handful of deep ones a day.
   - `LLM_CONTEXT_CHARS` keeps requests small, so quick answers see fewer excerpts, overviews fewer files and deep research fewer results than a paid model would allow.
   - Open models are weaker than frontier ones at long tool use; small local models may call the tools badly.
+- Hosting (Caddy + Oracle guide done). Still open:
+  - Anyone can sign up on a public deployment and use its Groq quota; no invite or allowlist option yet.
+  - Backups stay on the same server unless copied off; no health-check alerts.
 - Command palette: lists your first 50 projects (one page of `GET /projects`) and only the open project's files.
 - The ai-service Python dependencies have not been audited for advisories (client and server npm audits are clean).
 - ~~No GitHub URL import~~ Done: `POST /upload/github`. Still open:
