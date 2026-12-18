@@ -1,0 +1,40 @@
+# Production overrides: one HTTPS domain in front of everything.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Caddy serves https://$DOMAIN, sending /api and /socket.io to the server and the
+# rest to the client. Only ports 80 and 443 are open; nothing else is published.
+# Step-by-step guide for a free Oracle Cloud server: deploy/DEPLOY.md
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [server, client]
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env, e.g. 203-0-113-7.sslip.io}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data # certificates
+      - caddy-config:/config
+
+  server:
+    environment:
+      CLIENT_URL: https://${DOMAIN}
+      COOKIE_SECURE: "true"
+      COOKIE_SAMESITE: lax
+    ports: !reset []
+
+  client:
+    build:
+      args:
+        VITE_SERVER_URL: https://${DOMAIN}
+    ports: !reset []
+
+volumes:
+  caddy-data:
+  caddy-config:

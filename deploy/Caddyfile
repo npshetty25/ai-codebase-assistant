@@ -1,0 +1,18 @@
+# One HTTPS site for the whole app. Caddy gets and renews the certificate
+# from Let's Encrypt by itself. DOMAIN comes from .env (see deploy/DEPLOY.md).
+{$DOMAIN} {
+	encode zstd gzip
+
+	# API, streamed answers (server-sent events) and team chat (Socket.io)
+	@api path /api/* /socket.io/*
+	handle @api {
+		reverse_proxy server:5000 {
+			flush_interval -1
+		}
+	}
+
+	# Everything else is the React app
+	handle {
+		reverse_proxy client:80
+	}
+}
