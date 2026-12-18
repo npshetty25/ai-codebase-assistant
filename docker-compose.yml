@@ -1,7 +1,7 @@
 # Runs the whole stack: MongoDB, the Python AI service, the Node server
 # (with the C++ analyzer built in) and the React client.
 #
-#   cp .env.example .env      # then fill in ANTHROPIC_API_KEY, JWT_SECRET, AI_SERVICE_TOKEN
+#   cp .env.example .env      # then fill in GROQ_API_KEY, JWT_SECRET, AI_SERVICE_TOKEN
 #   docker compose up --build
 #
 # Open http://localhost:5173
@@ -17,10 +17,10 @@ services:
     build: ./ai-service
     restart: unless-stopped
     environment:
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?Set ANTHROPIC_API_KEY in .env}
+      GROQ_API_KEY: ${GROQ_API_KEY:?Set GROQ_API_KEY in .env (free at console.groq.com)}
       AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?Set AI_SERVICE_TOKEN in .env}
-      CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-opus-5-5}
-      CLAUDE_EFFORT: ${CLAUDE_EFFORT:-medium}
+      LLM_MODEL: ${LLM_MODEL:-openai/gpt-oss-120b}
+      LLM_CONTEXT_CHARS: ${LLM_CONTEXT_CHARS:-20000}
     volumes:
       - ai-data:/data # FAISS indexes + downloaded embedding model
     # Not published: only the server talks to it, over the compose network

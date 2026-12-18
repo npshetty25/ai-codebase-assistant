@@ -37,9 +37,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      # The tests mock the embedding model and Claude, so torch and
+      # The tests mock the embedding model and the language model, so torch and
       # sentence-transformers aren't needed here. FAISS is real (index tests).
-      - run: pip install fastapi pydantic python-dotenv numpy httpx anthropic faiss-cpu pytest
+      - run: pip install fastapi pydantic python-dotenv numpy httpx openai faiss-cpu pytest
       - run: pytest -q
 
   cpp-analyzer:
